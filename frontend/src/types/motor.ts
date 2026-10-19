@@ -39,3 +39,21 @@ export interface MotorMonitoringData {
   electrical: ElectricalMeasurements;
   contactors: ContactorState;
 }
+
+export interface MotorChartData {
+  timestamp: string;
+
+  voltage: {
+    rs: number;
+    st: number;
+    tr: number;
+  };
+
+  current: {
+    r: number;
+    s: number;
+    t: number;
+  };
+
+  activePower: number;
+}

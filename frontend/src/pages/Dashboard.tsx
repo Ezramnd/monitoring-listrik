@@ -7,8 +7,15 @@ import { ContactorStatus } from "@/components/dashboard/ContactorStatus";
 
 import { mockMotorData } from "@/data/mockData";
 
+import { VoltageChart } from "@/components/charts/VoltageChart";
+import { CurrentChart } from "@/components/charts/CurrentChart";
+import { PowerChart } from "@/components/charts/PowerChart";
+
+import { useMotorSimulation } from "@/hooks/useMotorSimulation";
+
 export default function Dashboard() {
   const motor = mockMotorData;
+  const chartHistory = useMotorSimulation();
 
   return (
     <div className="space-y-6">
@@ -58,6 +65,28 @@ export default function Dashboard() {
         />
       </section>
 
+      {/* Real-Time Electrical Charts */}
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-xl font-semibold">
+            Real-Time Electrical Charts
+          </h2>
+
+          <p className="text-sm text-muted-foreground">
+            Live simulation of three-phase electrical parameters
+          </p>
+        </div>
+
+        <div className="grid gap-4 xl:grid-cols-2">
+          <VoltageChart data={chartHistory} />
+
+          <CurrentChart data={chartHistory} />
+        </div>
+
+        <div className="grid gap-4">
+          <PowerChart data={chartHistory} />
+        </div>
+      </section>
     </div>
   );
 }
