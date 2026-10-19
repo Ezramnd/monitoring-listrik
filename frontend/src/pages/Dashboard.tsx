@@ -13,8 +13,17 @@ import { PowerChart } from "@/components/charts/PowerChart";
 import { useMotorRealtime } from "@/hooks/useMotorRealtime";
 
 import { validateMotorContactors } from "@/lib/motorValidation";
+import { useEffect } from "react";
 
 export default function Dashboard() {
+  useEffect(() => {
+      console.log("[Dashboard] Mounted");
+
+      return () => {
+        console.log("[Dashboard] Unmounted");
+      };
+    }, []);
+
   const {
     motor,
     history,

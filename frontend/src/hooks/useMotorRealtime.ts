@@ -1,7 +1,4 @@
-import {
-  useEffect,
-  useState,
-} from "react";
+import { useEffect, useState } from "react";
 
 import { socket } from "@/lib/socket";
 
@@ -44,14 +41,25 @@ export function useMotorRealtime(deviceId: string) {
   const [lastSeen, setLastSeen] =
     useState<string | null>(null);
 
-  const [now, setNow] = useState<number | null>(null);
+  const [lastReceivedAt, setLastReceivedAt] =
+    useState<number | null>(null);
+
+  const [now, setNow] =
+    useState<number | null>(null);
 
   useEffect(() => {
     function handleConnect() {
+      console.log("[Socket.IO] Connected");
+
       setConnected(true);
     }
 
-    function handleDisconnect() {
+    function handleDisconnect(reason: string) {
+      console.warn(
+        "[Socket.IO] Disconnected:",
+        reason
+      );
+
       setConnected(false);
     }
 
@@ -73,21 +81,32 @@ export function useMotorRealtime(deviceId: string) {
     }
 
     function handleUpdate(data: StoredMotorData) {
-      if (data.telemetry.deviceId !== deviceId) {
+    if (data.telemetry.deviceId !== deviceId) {
         return;
-      }
+    }
 
-      setMotor(data.telemetry);
-      setLastSeen(data.receivedAt);
+    const receivedTime = Date.now();
 
-      setHistory((previous) => {
+    setMotor(data.telemetry);
+    setLastSeen(data.receivedAt);
+    setLastReceivedAt(receivedTime);
+    setNow(receivedTime);
+
+    setHistory((previous) => {
         const updated = [
-          ...previous,
-          toChartData(data.telemetry),
+        ...previous,
+        toChartData(data.telemetry),
         ];
 
         return updated.slice(-MAX_HISTORY);
-      });
+    });
+
+    console.log("[Telemetry Received]", {
+        deviceId: data.telemetry.deviceId,
+        motorState: data.telemetry.motorState,
+        backendTime: data.receivedAt,
+        browserTime: new Date(receivedTime).toISOString(),
+    });
     }
 
     socket.on("connect", handleConnect);
@@ -96,16 +115,12 @@ export function useMotorRealtime(deviceId: string) {
     socket.on("motor:initial", handleInitial);
     socket.on("motor:update", handleUpdate);
 
-    socket.connect();
-
     return () => {
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
 
       socket.off("motor:initial", handleInitial);
       socket.off("motor:update", handleUpdate);
-
-      socket.disconnect();
     };
   }, [deviceId]);
 
@@ -121,20 +136,13 @@ export function useMotorRealtime(deviceId: string) {
 
   let deviceStatus: DeviceConnectionStatus = "UNKNOWN";
 
-    if (!connected) {
-    deviceStatus = "OFFLINE";
-    } else if (lastSeen && now !== null) {
-    const lastSeenTime = new Date(lastSeen).getTime();
-    const elapsed = now - lastSeenTime;
+    if (connected && lastReceivedAt !== null && now !== null) {
+    const elapsed = now - lastReceivedAt;
 
-    if (Number.isFinite(elapsed) && elapsed >= 0) {
-        deviceStatus =
+    deviceStatus =
         elapsed <= OFFLINE_TIMEOUT
-            ? "ONLINE"
-            : "OFFLINE";
-    } else {
-        deviceStatus = "UNKNOWN";
-    }
+        ? "ONLINE"
+        : "OFFLINE";
     }
 
   return {
