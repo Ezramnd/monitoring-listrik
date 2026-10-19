@@ -1,0 +1,118 @@
+import mqtt from "mqtt";
+
+import type { Server } from "socket.io";
+
+import { env } from "../config/env.js";
+
+import {
+  motorTelemetrySchema,
+} from "../schemas/motor.schema.js";
+
+import {
+  updateMotorData,
+} from "../services/motorStore.js";
+
+export function startMqttClient(io: Server) {
+  const client = mqtt.connect(env.mqttUrl, {
+    username: env.mqttUsername || undefined,
+    password: env.mqttPassword || undefined,
+
+    clientId: `motor-monitoring-backend-${process.pid}`,
+
+    reconnectPeriod: 5000,
+    connectTimeout: 10000,
+    clean: true,
+  });
+
+  client.on("connect", () => {
+    console.log("[MQTT] Connected to broker");
+
+    client.subscribe(
+      env.mqttTopic,
+      { qos: 1 },
+      (error) => {
+        if (error) {
+          console.error(
+            "[MQTT] Subscription failed:",
+            error.message
+          );
+          return;
+        }
+
+        console.log(
+          `[MQTT] Subscribed to ${env.mqttTopic}`
+        );
+      }
+    );
+  });
+
+  client.on("message", (topic, payload) => {
+    try {
+      const rawData = JSON.parse(payload.toString());
+
+      const result = motorTelemetrySchema.safeParse(rawData);
+
+      if (!result.success) {
+        console.error(
+          "[MQTT] Invalid telemetry:",
+          result.error.flatten()
+        );
+        return;
+      }
+
+      const data = result.data;
+
+      // Pastikan deviceId sesuai topik MQTT.
+      const topicParts = topic.split("/");
+
+      if (
+        topicParts.length !== 4 ||
+        topicParts[0] !== "ipsrs" ||
+        topicParts[1] !== "motor" ||
+        topicParts[3] !== "telemetry"
+      ) {
+        console.warn("[MQTT] Unexpected topic:", topic);
+        return;
+      }
+
+      const topicDeviceId = topicParts[2];
+
+      if (topicDeviceId !== data.deviceId) {
+        console.error(
+          `[MQTT] Device ID mismatch: ${topic}`
+        );
+        return;
+      }
+
+      updateMotorData(data);
+
+      io.emit("motor:update", data);
+
+      console.log(
+        `[MQTT] ${data.deviceId} → ${data.motorState}`
+      );
+    } catch (error) {
+      console.error(
+        "[MQTT] Failed to process message:",
+        error
+      );
+    }
+  });
+
+  client.on("error", (error) => {
+    console.error(
+      "[MQTT] Connection error:",
+      error.message
+    );
+  });
+
+  client.on("offline", () => {
+    console.warn("[MQTT] Broker offline");
+  });
+
+  client.on("reconnect", () => {
+    console.log("[MQTT] Reconnecting...");
+  });
+
+  return client;
+}

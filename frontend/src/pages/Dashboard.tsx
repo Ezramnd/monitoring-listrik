@@ -12,10 +12,17 @@ import { CurrentChart } from "@/components/charts/CurrentChart";
 import { PowerChart } from "@/components/charts/PowerChart";
 
 import { useMotorSimulation } from "@/hooks/useMotorSimulation";
+import { useMotorRealtime } from "@/hooks/useMotorRealtime";
 
 export default function Dashboard() {
-  const motor = mockMotorData;
   const chartHistory = useMotorSimulation();
+  
+  const {
+    motor: realtimeMotor,
+    connected,
+  } = useMotorRealtime("MOTOR-001");
+
+  const motor = realtimeMotor ?? mockMotorData;
 
   return (
     <div className="space-y-6">
@@ -32,13 +39,31 @@ export default function Dashboard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">
             {motor.deviceId}
           </Badge>
 
-          <Badge variant="secondary">
-            SIMULATION MODE
+          <Badge
+            variant={connected ? "default" : "destructive"}
+          >
+            <span
+              className={`mr-2 inline-block size-2 rounded-full ${
+                connected ? "bg-green-400" : "bg-white"
+              }`}
+            />
+
+            {connected
+              ? "Backend Connected"
+              : "Backend Disconnected"}
+          </Badge>
+
+          <Badge
+            variant={realtimeMotor ? "default" : "secondary"}
+          >
+            {realtimeMotor
+              ? "MQTT DATA"
+              : "SIMULATION MODE"}
           </Badge>
         </div>
       </div>

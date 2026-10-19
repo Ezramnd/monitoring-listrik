@@ -1,41 +1,83 @@
 import express from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 
-dotenv.config();
+import { createServer } from "node:http";
+
+import { env } from "./config/env.js";
+
+import {
+  getAllMotorData,
+  getMotorData,
+} from "./services/motorStore.js";
+
+import {
+  createSocketServer,
+} from "./socket/socketServer.js";
+
+import {
+  startMqttClient,
+} from "./mqtt/mqttClient.js";
 
 const app = express();
 
-const PORT = Number(process.env.PORT) || 3000;
-
-app.use(cors({
-  origin: process.env.FRONTEND_URL || "http://localhost:5173"
-}));
+app.use(
+  cors({
+    origin: env.frontendUrl,
+  })
+);
 
 app.use(express.json());
 
-// Health check
-app.get("/api/health", (req, res) => {
+app.get("/api/health", (_req, res) => {
   res.json({
-    success: true,
-    message: "Star Delta Monitoring API is running",
-    timestamp: new Date().toISOString()
+    status: "ok",
+    service: "motor-monitoring-backend",
+    timestamp: new Date().toISOString(),
   });
 });
 
-// Motor monitoring endpoint
-app.get("/api/motor/status", (req, res) => {
-  res.json({
-    motorId: "MOTOR-001",
-    status: "OFF",
-    contactors: {
-      main: false,
-      star: false,
-      delta: false
-    }
-  });
+app.get("/api/motors", (_req, res) => {
+  res.json(getAllMotorData());
 });
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+app.get("/api/motors/:deviceId", (req, res) => {
+  const deviceId = String(req.params.deviceId);
+
+  const motor = getMotorData(deviceId);
+
+  if (!motor) {
+    res.status(404).json({
+      message: "Motor not found",
+    });
+    return;
+  }
+
+  res.json(motor);
 });
+
+const httpServer = createServer(app);
+
+const io = createSocketServer(httpServer);
+
+const mqttClient = startMqttClient(io);
+
+httpServer.listen(env.port, () => {
+  console.log(
+    `[HTTP] Backend running on http://localhost:${env.port}`
+  );
+});
+
+function shutdown() {
+  console.log("[SYSTEM] Shutting down...");
+
+  mqttClient.end(true);
+
+  io.close();
+
+  httpServer.close(() => {
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);
