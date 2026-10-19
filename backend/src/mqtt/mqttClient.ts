@@ -84,9 +84,9 @@ export function startMqttClient(io: Server) {
         return;
       }
 
-      updateMotorData(data);
+      const stored = updateMotorData(data);
 
-      io.emit("motor:update", data);
+      io.emit("motor:update", stored);
 
       console.log(
         `[MQTT] ${data.deviceId} → ${data.motorState}`

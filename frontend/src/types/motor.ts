@@ -57,3 +57,21 @@ export interface MotorChartData {
 
   activePower: number;
 }
+
+export type DataSource = "realtime" | "simulation";
+
+export type DeviceConnectionStatus =
+  | "ONLINE"
+  | "OFFLINE"
+  | "UNKNOWN";
+
+export interface MotorConnectionInfo {
+  backendConnected: boolean;
+  deviceStatus: DeviceConnectionStatus;
+  lastSeen: string | null;
+}
+
+export interface StoredMotorData {
+  telemetry: MotorMonitoringData;
+  receivedAt: string;
+}

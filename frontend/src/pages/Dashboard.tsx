@@ -4,30 +4,38 @@ import { MotorStatusCard } from "@/components/dashboard/MotorStatusCard";
 import { ElectricalOverview } from "@/components/dashboard/ElectricalOverview";
 import { PhaseMonitoring } from "@/components/dashboard/PhaseMonitoring";
 import { ContactorStatus } from "@/components/dashboard/ContactorStatus";
-
-import { mockMotorData } from "@/data/mockData";
+import { ConnectionStatus } from "@/components/dashboard/ConnectionStatus";
 
 import { VoltageChart } from "@/components/charts/VoltageChart";
 import { CurrentChart } from "@/components/charts/CurrentChart";
 import { PowerChart } from "@/components/charts/PowerChart";
 
-import { useMotorSimulation } from "@/hooks/useMotorSimulation";
 import { useMotorRealtime } from "@/hooks/useMotorRealtime";
 
+import { validateMotorContactors } from "@/lib/motorValidation";
+
 export default function Dashboard() {
-  const chartHistory = useMotorSimulation();
-  
   const {
-    motor: realtimeMotor,
+    motor,
+    history,
     connected,
+    deviceStatus,
+    lastSeen,
   } = useMotorRealtime("MOTOR-001");
 
-  const motor = realtimeMotor ?? mockMotorData;
+  const hasLiveData =
+    motor !== null && deviceStatus === "ONLINE";
+
+  const validation = hasLiveData
+    ? validateMotorContactors(
+        motor.motorState,
+        motor.contactors
+      )
+    : null;
 
   return (
     <div className="space-y-6">
-
-      {/* Dashboard Heading */}
+      {/* Heading */}
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">
@@ -41,56 +49,104 @@ export default function Dashboard() {
 
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="outline">
-            {motor.deviceId}
+            MOTOR-001
           </Badge>
 
-          <Badge
-            variant={connected ? "default" : "destructive"}
-          >
-            <span
-              className={`mr-2 inline-block size-2 rounded-full ${
-                connected ? "bg-green-400" : "bg-white"
-              }`}
-            />
-
-            {connected
-              ? "Backend Connected"
-              : "Backend Disconnected"}
-          </Badge>
-
-          <Badge
-            variant={realtimeMotor ? "default" : "secondary"}
-          >
-            {realtimeMotor
-              ? "MQTT DATA"
-              : "SIMULATION MODE"}
+          <Badge variant="secondary">
+            MQTT REALTIME
           </Badge>
         </div>
       </div>
 
-      {/* Overview */}
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <MotorStatusCard status={motor.motorState} />
+      {/* Connection Status */}
+      <ConnectionStatus
+        backendConnected={connected}
+        deviceStatus={deviceStatus}
+        lastSeen={lastSeen}
+      />
 
-        <ElectricalOverview data={motor.electrical} />
+      {/* Validation Alert */}
+      {validation && !validation.valid && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-500/40 bg-red-500/10 p-4 text-sm text-red-400"
+        >
+          {validation.message}
+        </div>
+      )}
+
+      {/* Electrical Overview */}
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <MotorStatusCard
+          status={
+            hasLiveData
+              ? motor.motorState
+              : "UNKNOWN"
+          }
+        />
+
+        {hasLiveData ? (
+          <ElectricalOverview data={motor.electrical} />
+        ) : (
+          <>
+            {[
+              "Active Power",
+              "Power Factor",
+              "Frequency",
+            ].map((title) => (
+              <div
+                key={title}
+                className="rounded-xl border border-border bg-card p-6"
+              >
+                <p className="text-sm text-muted-foreground">
+                  {title}
+                </p>
+
+                <p className="mt-4 text-2xl font-bold">
+                  —
+                </p>
+              </div>
+            ))}
+          </>
+        )}
       </section>
 
       {/* Phase Monitoring */}
-      <section>
+      {hasLiveData ? (
         <PhaseMonitoring
           voltage={motor.electrical.voltage}
           current={motor.electrical.current}
         />
-      </section>
+      ) : (
+        <div className="rounded-xl border border-border bg-card p-6">
+          <h2 className="font-semibold">
+            Three-Phase Monitoring
+          </h2>
 
-      {/* Contactor Monitoring */}
-      <section>
+          <p className="mt-3 text-sm text-muted-foreground">
+            Waiting for valid telemetry...
+          </p>
+        </div>
+      )}
+
+      {/* Contactor Status */}
+      {hasLiveData ? (
         <ContactorStatus
           contactors={motor.contactors}
         />
-      </section>
+      ) : (
+        <div className="rounded-xl border border-border bg-card p-6">
+          <h2 className="font-semibold">
+            Star–Delta Contactor Status
+          </h2>
 
-      {/* Real-Time Electrical Charts */}
+          <p className="mt-3 text-sm text-muted-foreground">
+            Contactor state is unknown.
+          </p>
+        </div>
+      )}
+
+      {/* Real-Time Charts */}
       <section className="space-y-4">
         <div>
           <h2 className="text-xl font-semibold">
@@ -98,19 +154,16 @@ export default function Dashboard() {
           </h2>
 
           <p className="text-sm text-muted-foreground">
-            Live simulation of three-phase electrical parameters
+            Data received from MQTT telemetry
           </p>
         </div>
 
         <div className="grid gap-4 xl:grid-cols-2">
-          <VoltageChart data={chartHistory} />
-
-          <CurrentChart data={chartHistory} />
+          <VoltageChart data={history} />
+          <CurrentChart data={history} />
         </div>
 
-        <div className="grid gap-4">
-          <PowerChart data={chartHistory} />
-        </div>
+        <PowerChart data={history} />
       </section>
     </div>
   );
