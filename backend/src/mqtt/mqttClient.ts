@@ -21,6 +21,10 @@ import {
   recordAcceptedTelemetry,
 } from "../services/telemetryValidator.js";
 
+import {
+  processMotorEvents,
+} from "../services/motorEventService.js";
+
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
     username: env.mqttUsername || undefined,
@@ -107,15 +111,26 @@ export function startMqttClient(io: Server) {
         return;
       }
 
+      // Simpan telemetry terbaru
       const stored = updateMotorData(data);
 
+      // Catat telemetry yang sudah diterima
       recordAcceptedTelemetry(data);
 
+      // Deteksi perubahan status motor dan kontaktor
+      const events = processMotorEvents(data);
+
+      // Kirim telemetry ke frontend
       io.emit("motor:update", stored);
 
-      console.log(
-        `[MQTT] ${data.deviceId} → ${data.motorState}`
-      );
+      // Kirim event ke frontend
+      for (const event of events) {
+        io.emit("motor:event", event);
+
+        console.log(
+          `[EVENT] ${event.deviceId} | ${event.eventType} | ${event.message}`
+        );
+      }
 
     } catch (error) {
       console.error(

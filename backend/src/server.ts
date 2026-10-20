@@ -22,6 +22,11 @@ import {
   getMqttStatus,
 } from "./services/mqttStatusStore.js";
 
+import {
+  getMotorEvents,
+  getMotorEventById,
+} from "./services/motorEventStore.js";
+
 const app = express();
 
 app.use(
@@ -61,6 +66,45 @@ app.get("/api/motors/:deviceId", (req, res) => {
 
 app.get("/api/mqtt/status", (_req, res) => {
   res.json(getMqttStatus());
+});
+
+app.get("/api/events", (req, res) => {
+  const deviceId =
+    typeof req.query.deviceId === "string"
+      ? req.query.deviceId
+      : undefined;
+
+  const rawLimit = Number(req.query.limit ?? 100);
+
+  const limit = Number.isFinite(rawLimit)
+    ? Math.min(
+        Math.max(Math.trunc(rawLimit), 1),
+        500
+      )
+    : 100;
+
+  const events = getMotorEvents(
+    deviceId,
+    limit
+  );
+
+  res.json(events);
+});
+
+app.get("/api/events/:eventId", (req, res) => {
+  const eventId = String(req.params.eventId);
+
+  const event = getMotorEventById(eventId);
+
+  if (!event) {
+    res.status(404).json({
+      message: "Event not found",
+    });
+
+    return;
+  }
+
+  res.json(event);
 });
 
 const httpServer = createServer(app);
