@@ -16,6 +16,11 @@ import {
   setMqttStatus,
 } from "../services/mqttStatusStore.js";
 
+import {
+  validateTelemetry,
+  recordAcceptedTelemetry,
+} from "../services/telemetryValidator.js";
+
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
     username: env.mqttUsername || undefined,
@@ -92,13 +97,26 @@ export function startMqttClient(io: Server) {
         return;
       }
 
+      const validation = validateTelemetry(data);
+
+      if (!validation.valid) {
+        console.warn(
+          `[MQTT] Telemetry rejected: ${data.deviceId} | ${validation.reason}`
+        );
+
+        return;
+      }
+
       const stored = updateMotorData(data);
+
+      recordAcceptedTelemetry(data);
 
       io.emit("motor:update", stored);
 
       console.log(
         `[MQTT] ${data.deviceId} → ${data.motorState}`
       );
+
     } catch (error) {
       console.error(
         "[MQTT] Failed to process message:",

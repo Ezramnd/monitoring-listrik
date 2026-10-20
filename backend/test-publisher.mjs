@@ -42,20 +42,31 @@ client.on("connect", () => {
     },
   };
 
-  client.publish(
-    "ipsrs/motor/MOTOR-001/telemetry",
-    JSON.stringify(data),
-    { qos: 1 },
-    (error) => {
+  const topic = "ipsrs/motor/MOTOR-001/telemetry";
+
+  const payload = JSON.stringify(data);
+
+  // Pengiriman pertama
+  client.publish(topic, payload, { qos: 1 }, (error) => {
+    if (error) {
+      console.error("[TEST] First publish failed:", error);
+      client.end();
+      return;
+    }
+
+    console.log("[TEST] First telemetry published");
+
+    // Pengiriman kedua menggunakan payload identik
+    client.publish(topic, payload, { qos: 1 }, (error) => {
       if (error) {
-        console.error(error);
+        console.error("[TEST] Duplicate publish failed:", error);
       } else {
-        console.log("Telemetry published");
+        console.log("[TEST] Duplicate telemetry published");
       }
 
       client.end();
-    }
-  );
+    });
+  });
 });
 
 client.on("error", (error) => {

@@ -17,4 +17,12 @@ export const env = {
 
   mqttTopic:
     process.env.MQTT_TOPIC ?? "ipsrs/motor/+/telemetry",
+
+  telemetryMaxAgeMs: Number(
+  process.env.TELEMETRY_MAX_AGE_MS ?? 30000
+  ),
+
+  telemetryFutureToleranceMs: Number(
+  process.env.TELEMETRY_FUTURE_TOLERANCE_MS ?? 5000
+  ),
 };
