@@ -14,6 +14,7 @@ import { useMotorRealtime } from "@/hooks/useMotorRealtime";
 
 import { validateMotorContactors } from "@/lib/motorValidation";
 import { useEffect } from "react";
+import { useMqttStatus } from "@/hooks/useMqttStatus";
 
 export default function Dashboard() {
   useEffect(() => {
@@ -32,15 +33,22 @@ export default function Dashboard() {
     lastSeen,
   } = useMotorRealtime("MOTOR-001");
 
-  const hasLiveData =
-    motor !== null && deviceStatus === "ONLINE";
+  const mqttStatus = useMqttStatus();
 
+  const hasLiveData =
+  motor !== null &&
+  connected &&
+  mqttStatus?.connected === true &&
+  deviceStatus === "ONLINE";
+  
   const validation = hasLiveData
     ? validateMotorContactors(
         motor.motorState,
         motor.contactors
       )
     : null;
+
+  
 
   return (
     <div className="space-y-6">
@@ -70,7 +78,12 @@ export default function Dashboard() {
       {/* Connection Status */}
       <ConnectionStatus
         backendConnected={connected}
-        deviceStatus={deviceStatus}
+        mqttStatus={mqttStatus}
+        deviceStatus={
+          connected && mqttStatus?.connected
+            ? deviceStatus
+            : "UNKNOWN"
+        }
         lastSeen={lastSeen}
       />
 

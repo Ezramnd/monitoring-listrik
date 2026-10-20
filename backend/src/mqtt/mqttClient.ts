@@ -12,6 +12,10 @@ import {
   updateMotorData,
 } from "../services/motorStore.js";
 
+import {
+  setMqttStatus,
+} from "../services/mqttStatusStore.js";
+
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
     username: env.mqttUsername || undefined,
@@ -26,6 +30,10 @@ export function startMqttClient(io: Server) {
 
   client.on("connect", () => {
     console.log("[MQTT] Connected to broker");
+
+    const status = setMqttStatus("CONNECTED");
+
+    io.emit("mqtt:status", status);
 
     client.subscribe(
       env.mqttTopic,
@@ -107,11 +115,27 @@ export function startMqttClient(io: Server) {
   });
 
   client.on("offline", () => {
-    console.warn("[MQTT] Broker offline");
+    console.warn("[MQTT] Broker disconnected");
+
+    const status = setMqttStatus("DISCONNECTED");
+
+    io.emit("mqtt:status", status);
   });
 
   client.on("reconnect", () => {
     console.log("[MQTT] Reconnecting...");
+
+    const status = setMqttStatus("RECONNECTING");
+
+    io.emit("mqtt:status", status);
+  });
+
+  client.on("close", () => {
+    console.warn("[MQTT] Connection closed");
+
+    const status = setMqttStatus("DISCONNECTED");
+
+    io.emit("mqtt:status", status);
   });
 
   return client;

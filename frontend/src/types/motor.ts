@@ -75,3 +75,16 @@ export interface StoredMotorData {
   telemetry: MotorMonitoringData;
   receivedAt: string;
 }
+
+export type MqttConnectionState =
+  | "CONNECTED"
+  | "CONNECTING"
+  | "RECONNECTING"
+  | "DISCONNECTED";
+
+export interface MqttConnectionStatus {
+  state: MqttConnectionState;
+  connected: boolean;
+  lastConnectedAt: string | null;
+  lastDisconnectedAt: string | null;
+}

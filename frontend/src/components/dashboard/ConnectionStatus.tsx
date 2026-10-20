@@ -2,16 +2,19 @@ import { Badge } from "@/components/ui/badge";
 
 import type {
   DeviceConnectionStatus,
+  MqttConnectionStatus,
 } from "@/types/motor";
 
 interface ConnectionStatusProps {
   backendConnected: boolean;
+  mqttStatus: MqttConnectionStatus | null;
   deviceStatus: DeviceConnectionStatus;
   lastSeen: string | null;
 }
 
 export function ConnectionStatus({
   backendConnected,
+  mqttStatus,
   deviceStatus,
   lastSeen,
 }: ConnectionStatusProps) {
@@ -21,8 +24,12 @@ export function ConnectionStatus({
     UNKNOWN: "bg-slate-500",
   };
 
+  const mqttConnected =
+    backendConnected && mqttStatus?.connected === true;
+
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {/* Backend Status */}
       <Badge
         variant={
           backendConnected
@@ -30,12 +37,27 @@ export function ConnectionStatus({
             : "destructive"
         }
       >
-        Backend:
+        Backend:{" "}
         {backendConnected
-          ? " Connected"
-          : " Disconnected"}
+          ? "Connected"
+          : "Disconnected"}
       </Badge>
 
+      {/* MQTT Broker Status */}
+      <Badge
+        variant={
+          mqttConnected
+            ? "default"
+            : "destructive"
+        }
+      >
+        MQTT Broker:{" "}
+        {!backendConnected
+          ? "Unknown"
+          : mqttStatus?.state ?? "Unknown"}
+      </Badge>
+
+      {/* Device Status */}
       <Badge variant="outline">
         <span
           className={`mr-2 inline-block size-2 rounded-full ${
@@ -46,6 +68,7 @@ export function ConnectionStatus({
         Device: {deviceStatus}
       </Badge>
 
+      {/* Last Seen */}
       {lastSeen && (
         <Badge variant="secondary">
           Last Seen:{" "}

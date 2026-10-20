@@ -18,6 +18,10 @@ import {
   startMqttClient,
 } from "./mqtt/mqttClient.js";
 
+import {
+  getMqttStatus,
+} from "./services/mqttStatusStore.js";
+
 const app = express();
 
 app.use(
@@ -53,6 +57,10 @@ app.get("/api/motors/:deviceId", (req, res) => {
   }
 
   res.json(motor);
+});
+
+app.get("/api/mqtt/status", (_req, res) => {
+  res.json(getMqttStatus());
 });
 
 const httpServer = createServer(app);
