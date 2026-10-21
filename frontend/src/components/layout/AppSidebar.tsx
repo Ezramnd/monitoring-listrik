@@ -1,13 +1,14 @@
 import {
   Activity,
   AlertTriangle,
-  BarChart3,
   Clock3,
   Gauge,
   LayoutDashboard,
   Settings,
   Zap,
 } from "lucide-react";
+
+import { NavLink, useLocation, } from "react-router-dom";
 
 import {
   Sidebar,
@@ -22,47 +23,52 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 
-const navigationItems = [
+const mainNavigation = [
   {
     title: "Dashboard",
     icon: LayoutDashboard,
-    url: "#dashboard",
+    url: "/dashboard",
+  },
+];
+
+const monitoringNavigation = [
+  {
+    title: "Monitoring 1 Phase",
+    icon: Zap,
+    url: "/monitoring/1-phase",
   },
   {
-    title: "Live Monitoring",
+    title: "Monitoring 3 Phase",
     icon: Activity,
-    url: "#monitoring",
+    url: "/monitoring/3-phase",
   },
-  {
-    title: "Electrical Analytics",
-    icon: BarChart3,
-    url: "#analytics",
-  },
+];
+
+const futureNavigation = [
   {
     title: "Motor Events",
     icon: Gauge,
-    url: "#events",
   },
   {
     title: "History",
     icon: Clock3,
-    url: "#history",
   },
   {
     title: "Alerts",
     icon: AlertTriangle,
-    url: "#alerts",
   },
   {
     title: "Settings",
     icon: Settings,
-    url: "#settings",
   },
 ];
 
 export function AppSidebar() {
+  const location = useLocation();
+  
   return (
     <Sidebar collapsible="icon">
+      {/* HEADER */}
       <SidebarHeader className="border-b border-sidebar-border">
         <div className="flex items-center gap-3 px-2 py-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
@@ -71,32 +77,84 @@ export function AppSidebar() {
 
           <div className="min-w-0 group-data-[collapsible=icon]:hidden">
             <h1 className="truncate text-sm font-bold">
-              MOTOR MONITORING
+              IPSRS MONITORING
             </h1>
 
             <p className="text-xs text-muted-foreground">
-              Three-Phase Star–Delta
+              Electrical Monitoring System
             </p>
           </div>
         </div>
       </SidebarHeader>
 
+      {/* CONTENT */}
       <SidebarContent>
+        {/* DASHBOARD */}
         <SidebarGroup>
-          <SidebarGroupLabel>Monitoring</SidebarGroupLabel>
+          <SidebarGroupLabel>Overview</SidebarGroupLabel>
 
           <SidebarGroupContent>
             <SidebarMenu>
-              {navigationItems.map((item) => (
+              {mainNavigation.map((item) => (
                 <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton
-                        render={<a href={item.url} />}
-                        tooltip={item.title}
-                        isActive={item.title === "Dashboard"}
-                        >
-                        <item.icon className="size-4" />
-                        <span>{item.title}</span>
-                    </SidebarMenuButton>
+                  <SidebarMenuButton
+                    render={
+                      <NavLink to={item.url} end />
+                    }
+                    tooltip={item.title}
+                    isActive={location.pathname === item.url}
+                    className="data-[active=true]:bg-sidebar-accent"
+                  >
+                    <item.icon className="size-4" />
+                    <span>{item.title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        {/* MONITORING */}
+        <SidebarGroup>
+          <SidebarGroupLabel>
+            Electrical Monitoring
+          </SidebarGroupLabel>
+
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {monitoringNavigation.map((item) => (
+                <SidebarMenuItem key={item.title}>
+                  <SidebarMenuButton
+                    render={<NavLink to={item.url} />}
+                    tooltip={item.title}
+                    isActive={location.pathname === item.url}
+                  >
+                    <item.icon className="size-4" />
+                    <span>{item.title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+
+        {/* FUTURE FEATURES */}
+        <SidebarGroup>
+          <SidebarGroupLabel>
+            Management
+          </SidebarGroupLabel>
+
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {futureNavigation.map((item) => (
+                <SidebarMenuItem key={item.title}>
+                  <SidebarMenuButton
+                    disabled
+                    tooltip={`${item.title} (Coming Soon)`}
+                  >
+                    <item.icon className="size-4" />
+                    <span>{item.title}</span>
+                  </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}
             </SidebarMenu>
@@ -104,10 +162,11 @@ export function AppSidebar() {
         </SidebarGroup>
       </SidebarContent>
 
+      {/* FOOTER */}
       <SidebarFooter className="border-t border-sidebar-border">
         <div className="px-2 py-3 text-xs text-muted-foreground group-data-[collapsible=icon]:hidden">
-          <p>Star–Delta Monitoring</p>
-          <p>Version 1.0.0</p>
+          <p>IPSRS Electrical Monitoring</p>
+          <p>Version 1.1.0</p>
         </div>
       </SidebarFooter>
     </Sidebar>
