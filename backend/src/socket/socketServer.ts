@@ -16,6 +16,10 @@ import {
   getMotorEvents,
 } from "../services/motorEventStore.js";
 
+import {
+  getAllPowerData,
+} from "../services/powerStore.js";
+
 export function createSocketServer(httpServer: HTTPServer) {
   const io = new Server(httpServer, {
     cors: {
@@ -37,6 +41,11 @@ export function createSocketServer(httpServer: HTTPServer) {
     socket.emit("mqtt:status", getMqttStatus());
 
     socket.emit("motor:events:initial", getMotorEvents());
+
+    socket.emit(
+      "power:initial",
+      getAllPowerData()
+    );
 
     socket.on("disconnect", () => {
       console.log(

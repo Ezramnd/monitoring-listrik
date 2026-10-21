@@ -27,6 +27,11 @@ import {
   getMotorEventById,
 } from "./services/motorEventStore.js";
 
+import {
+  getAllPowerData,
+  getPowerData,
+} from "./services/powerStore.js";
+
 const app = express();
 
 app.use(
@@ -112,6 +117,25 @@ const httpServer = createServer(app);
 const io = createSocketServer(httpServer);
 
 const mqttClient = startMqttClient(io);
+
+app.get("/api/power", (_req, res) => {
+  res.json(getAllPowerData());
+});
+
+app.get("/api/power/:deviceId", (req, res) => {
+  const deviceId = String(req.params.deviceId);
+
+  const data = getPowerData(deviceId);
+
+  if (!data) {
+    res.status(404).json({
+      message: "Power device not found",
+    });
+    return;
+  }
+
+  res.json(data);
+});
 
 httpServer.listen(env.port, () => {
   console.log(

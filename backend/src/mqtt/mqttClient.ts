@@ -25,6 +25,14 @@ import {
   processMotorEvents,
 } from "../services/motorEventService.js";
 
+import {
+  powerTelemetrySchema,
+} from "../schemas/power.schema.js";
+
+import {
+  updatePowerData,
+} from "../services/powerStore.js";
+
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
     username: env.mqttUsername || undefined,
@@ -61,11 +69,74 @@ export function startMqttClient(io: Server) {
         );
       }
     );
+
+    client.subscribe(
+      "ipsrs/power/+/telemetry",
+      (error) => {
+        if (error) {
+          console.error(
+            "[MQTT] Power subscription failed:",
+            error.message
+          );
+        } else {
+          console.log(
+            "[MQTT] Subscribed to ipsrs/power/+/telemetry"
+          );
+        }
+      }
+    );
   });
 
   client.on("message", (topic, payload) => {
     try {
       const rawData = JSON.parse(payload.toString());
+
+      if (
+        /^ipsrs\/power\/[^/]+\/telemetry$/.test(topic)
+      ) {
+        let parsed: unknown;
+
+        try {
+          parsed = JSON.parse(payload.toString());
+        } catch {
+          console.warn("[MQTT] Invalid power JSON");
+          return;
+        }
+
+        const result = powerTelemetrySchema.safeParse(parsed);
+
+        if (!result.success) {
+          console.warn(
+            "[MQTT] Invalid power telemetry:",
+            result.error.issues
+          );
+          return;
+        }
+
+        const data = result.data;
+
+        const topicDeviceId = topic.split("/")[2];
+
+        if (data.deviceId !== topicDeviceId) {
+          console.warn(
+            "[MQTT] Power deviceId mismatch"
+          );
+          return;
+        }
+
+        const stored = updatePowerData(data);
+
+        io.emit("power:update", stored);
+
+        console.log(
+          `[POWER] ${data.deviceId} | ` +
+          `${data.electrical.voltage} V | ` +
+          `${data.electrical.current} A | ` +
+          `${data.electrical.activePower} W`
+        );
+
+        return;
+      }
 
       const result = motorTelemetrySchema.safeParse(rawData);
 
