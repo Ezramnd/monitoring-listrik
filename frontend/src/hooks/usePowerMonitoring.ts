@@ -74,6 +74,47 @@ export function usePowerMonitoring() {
       }
     }
 
+    void fetchPowerHistory();
+
+    void fetchInitialData();
+
+    async function fetchPowerHistory() {
+    try {
+        const response = await fetch(
+        `${API_URL}/api/power/${DEVICE_ID}/history?limit=60`
+        );
+
+        if (!response.ok) return;
+
+        const result: {
+        data: Array<{
+            timestamp: string;
+            electrical: {
+            voltage: number;
+            current: number;
+            activePower: number;
+            };
+        }>;
+        } = await response.json();
+
+        if (!active) return;
+
+        setChartData(
+        result.data.map((item) => ({
+            timestamp: item.timestamp,
+            voltage: item.electrical.voltage,
+            current: item.electrical.current,
+            activePower: item.electrical.activePower,
+        }))
+        );
+    } catch (error) {
+        console.error(
+        "[POWER] Failed to fetch history:",
+        error
+        );
+    }
+    }
+
     function handleInitialData(data: StoredPowerData[]) {
       const device = data.find(
         (item) => item.telemetry.deviceId === DEVICE_ID

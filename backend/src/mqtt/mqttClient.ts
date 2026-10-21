@@ -33,6 +33,10 @@ import {
   updatePowerData,
 } from "../services/powerStore.js";
 
+import {
+  savePowerTelemetry,
+} from "../repositories/powerRepository.js";
+
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
     username: env.mqttUsername || undefined,
@@ -127,6 +131,13 @@ export function startMqttClient(io: Server) {
         const stored = updatePowerData(data);
 
         io.emit("power:update", stored);
+
+        void savePowerTelemetry(data).catch((error: unknown) => {
+          console.error(
+            "[MySQL] Failed to save power telemetry:",
+            error
+          );
+        });
 
         console.log(
           `[POWER] ${data.deviceId} | ` +

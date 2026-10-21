@@ -32,6 +32,10 @@ import {
   getPowerData,
 } from "./services/powerStore.js";
 
+import {
+  getPowerHistory,
+} from "./repositories/powerRepository.js";
+
 const app = express();
 
 app.use(
@@ -121,6 +125,48 @@ const mqttClient = startMqttClient(io);
 app.get("/api/power", (_req, res) => {
   res.json(getAllPowerData());
 });
+
+app.get(
+  "/api/power/:deviceId/history",
+  async (req, res) => {
+    try {
+      const deviceId = String(req.params.deviceId);
+
+      const rawLimit = Number(req.query.limit ?? 100);
+
+      if (
+        !Number.isInteger(rawLimit) ||
+        rawLimit < 1 ||
+        rawLimit > 1000
+      ) {
+        res.status(400).json({
+          message: "limit must be between 1 and 1000",
+        });
+        return;
+      }
+
+      const history = await getPowerHistory(
+        deviceId,
+        rawLimit
+      );
+
+      res.json({
+        deviceId,
+        count: history.length,
+        data: history,
+      });
+    } catch (error) {
+      console.error(
+        "[API] Failed to get power history:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Failed to retrieve power history",
+      });
+    }
+  }
+);
 
 app.get("/api/power/:deviceId", (req, res) => {
   const deviceId = String(req.params.deviceId);
