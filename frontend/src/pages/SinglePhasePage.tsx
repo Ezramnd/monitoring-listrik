@@ -21,15 +21,31 @@ import {
   usePowerMonitoring,
 } from "../hooks/usePowerMonitoring";
 
+import { useState } from "react";
+
+import { usePowerHistory } from "@/hooks/usePowerHistory";
+
+import { PowerRangeSelector } from "@/components/power/PowerRangeSelector";
+
+import type { ChartRange } from "@/types/power";
+
 export default function SinglePhasePage() {
   const {
-    powerData,
-    chartData,
-    connected,
-    isOnline,
+  powerData,
+  connected,
+  isOnline,
   } = usePowerMonitoring();
 
   const electrical = powerData?.telemetry.electrical;
+
+  const [chartRange, setChartRange] =
+  useState<ChartRange>("1h");
+
+  const {
+    data: historyData,
+    loading: historyLoading,
+    error: historyError,
+  } = usePowerHistory(chartRange);
 
   return (
     <div className="space-y-6 p-6">
@@ -105,28 +121,62 @@ export default function SinglePhasePage() {
         />
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
-        <PowerRealtimeChart
-          title="Voltage"
-          data={chartData}
-          dataKey="voltage"
-          unit="V"
-        />
+      <div className="space-y-4">
+  <div className="flex flex-wrap items-center justify-between gap-4">
+    <div>
+      <h2 className="text-xl font-semibold">
+        Electrical History
+      </h2>
 
-        <PowerRealtimeChart
-          title="Current"
-          data={chartData}
-          dataKey="current"
-          unit="A"
-        />
+      <p className="text-sm text-muted-foreground">
+        Historical measurements stored in MySQL
+      </p>
+    </div>
 
-        <PowerRealtimeChart
-          title="Active Power"
-          data={chartData}
-          dataKey="activePower"
-          unit="W"
-        />
-      </div>
+    <PowerRangeSelector
+      value={chartRange}
+      onChange={setChartRange}
+    />
+  </div>
+
+  {historyLoading && (
+    <p className="text-sm text-muted-foreground">
+      Loading history...
+    </p>
+  )}
+
+  {historyError && (
+    <p className="text-sm text-destructive">
+      Failed to load history: {historyError}
+    </p>
+  )}
+
+  <div className="grid gap-4 xl:grid-cols-2">
+      <PowerRealtimeChart
+        title="Voltage"
+        data={historyData}
+        dataKey="voltage"
+        unit="V"
+        range={chartRange}
+      />
+
+      <PowerRealtimeChart
+        title="Current"
+        data={historyData}
+        dataKey="current"
+        unit="A"
+        range={chartRange}
+      />
+
+      <PowerRealtimeChart
+        title="Active Power"
+        data={historyData}
+        dataKey="activePower"
+        unit="W"
+        range={chartRange}
+      />
+    </div>
+  </div>
 
       <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">
         <p>

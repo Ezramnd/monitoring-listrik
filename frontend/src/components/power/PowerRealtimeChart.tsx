@@ -1,14 +1,16 @@
 import ReactECharts from "echarts-for-react";
 
 import type {
+  ChartRange,
   PowerChartPoint,
-} from "../../types/power";
+} from "@/types/power";
 
 interface PowerRealtimeChartProps {
   title: string;
   data: PowerChartPoint[];
   dataKey: "voltage" | "current" | "activePower";
   unit: string;
+  range?: ChartRange;
 }
 
 export function PowerRealtimeChart({
@@ -16,7 +18,26 @@ export function PowerRealtimeChart({
   data,
   dataKey,
   unit,
+  range = "1h",
 }: PowerRealtimeChartProps) {
+  const formatTime = (timestamp: string) => {
+    const date = new Date(timestamp);
+
+    if (range === "1h" || range === "24h") {
+      return date.toLocaleTimeString("id-ID", {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+    }
+
+    return date.toLocaleString("id-ID", {
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  };
+
   const option = {
     tooltip: {
       trigger: "axis",
@@ -32,9 +53,8 @@ export function PowerRealtimeChart({
     xAxis: {
       type: "category",
       boundaryGap: false,
-
       data: data.map((item) =>
-        new Date(item.timestamp).toLocaleTimeString("id-ID")
+        formatTime(item.timestamp)
       ),
     },
 
@@ -51,11 +71,11 @@ export function PowerRealtimeChart({
         smooth: true,
         showSymbol: false,
         data: data.map((item) => item[dataKey]),
-        areaStyle: {
-          opacity: 0.08,
-        },
         lineStyle: {
           width: 2,
+        },
+        areaStyle: {
+          opacity: 0.08,
         },
       },
     ],

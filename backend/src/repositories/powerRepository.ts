@@ -112,3 +112,96 @@ export async function getPowerHistory(
     receivedAt: `${row.received_at.replace(" ", "T")}Z`,
   }));
 }
+
+export type ChartRange = "1h" | "24h" | "7d" | "30d";
+
+interface ChartConfig {
+  seconds: number;
+  bucketSeconds: number;
+}
+
+const CHART_CONFIG: Record<ChartRange, ChartConfig> = {
+  "1h": {
+    seconds: 3600,
+    bucketSeconds: 10,
+  },
+  "24h": {
+    seconds: 86400,
+    bucketSeconds: 60,
+  },
+  "7d": {
+    seconds: 604800,
+    bucketSeconds: 600,
+  },
+  "30d": {
+    seconds: 2592000,
+    bucketSeconds: 3600,
+  },
+};
+
+export interface PowerChartPoint {
+  timestamp: string;
+  voltage: number;
+  current: number;
+  activePower: number;
+  frequency: number;
+  powerFactor: number;
+}
+
+interface PowerChartRow extends RowDataPacket {
+  bucket_time: number;
+  voltage: string | number;
+  current: string | number;
+  active_power: string | number;
+  frequency: string | number;
+  power_factor: string | number;
+}
+
+export async function getPowerChart(
+  deviceId: string,
+  range: ChartRange
+): Promise<PowerChartPoint[]> {
+  const config = CHART_CONFIG[range];
+
+  const [rows] = await pool.execute<PowerChartRow[]>(
+    `
+    SELECT
+      FLOOR(
+        UNIX_TIMESTAMP(measured_at) / ?
+      ) * ? AS bucket_time,
+
+      AVG(voltage) AS voltage,
+      AVG(current) AS current,
+      AVG(active_power) AS active_power,
+      AVG(frequency) AS frequency,
+      AVG(power_factor) AS power_factor
+
+    FROM power_telemetry
+
+    WHERE device_id = ?
+      AND measured_at >= UTC_TIMESTAMP(3)
+        - INTERVAL ${config.seconds} SECOND
+      AND measured_at <= UTC_TIMESTAMP(3)
+
+    GROUP BY bucket_time
+    ORDER BY bucket_time ASC
+    `,
+    [
+      config.bucketSeconds,
+      config.bucketSeconds,
+      deviceId,
+    ]
+  );
+
+  return rows.map((row) => ({
+    timestamp: new Date(
+      Number(row.bucket_time) * 1000
+    ).toISOString(),
+
+    voltage: Number(row.voltage),
+    current: Number(row.current),
+    activePower: Number(row.active_power),
+    frequency: Number(row.frequency),
+    powerFactor: Number(row.power_factor),
+  }));
+}

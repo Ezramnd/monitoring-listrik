@@ -26,3 +26,29 @@ export interface PowerChartPoint {
   current: number;
   activePower: number;
 }
+
+// ==========================================
+// Historical Power Monitoring
+// ==========================================
+
+export type ChartRange =
+  | "1h"
+  | "24h"
+  | "7d"
+  | "30d";
+
+export interface HistoricalChartPoint {
+  timestamp: string;
+  voltage: number;
+  current: number;
+  activePower: number;
+  frequency: number;
+  powerFactor: number;
+}
+
+export interface PowerChartResponse {
+  deviceId: string;
+  range: ChartRange;
+  count: number;
+  data: HistoricalChartPoint[];
+}

@@ -36,6 +36,11 @@ import {
   getPowerHistory,
 } from "./repositories/powerRepository.js";
 
+import {
+  getPowerChart,
+  type ChartRange,
+} from "./repositories/powerRepository.js";
+
 const app = express();
 
 app.use(
@@ -99,6 +104,56 @@ app.get("/api/events", (req, res) => {
 
   res.json(events);
 });
+
+app.get(
+  "/api/power/:deviceId/chart",
+  async (req, res) => {
+    try {
+      const deviceId = String(req.params.deviceId);
+
+      const range = String(
+        req.query.range ?? "1h"
+      );
+
+      const validRanges = [
+        "1h",
+        "24h",
+        "7d",
+        "30d",
+      ];
+
+      if (!validRanges.includes(range)) {
+        res.status(400).json({
+          message: "Invalid chart range",
+          allowedRanges: validRanges,
+        });
+
+        return;
+      }
+
+      const data = await getPowerChart(
+        deviceId,
+        range as ChartRange
+      );
+
+      res.json({
+        deviceId,
+        range,
+        count: data.length,
+        data,
+      });
+    } catch (error) {
+      console.error(
+        "[API] Power chart error:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Failed to load power chart",
+      });
+    }
+  }
+);
 
 app.get("/api/events/:eventId", (req, res) => {
   const eventId = String(req.params.eventId);
