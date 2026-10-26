@@ -35,6 +35,7 @@ export async function savePowerTelemetry(
   await pool.execute(
     `
     INSERT INTO power_telemetry (
+      record_id,
       device_id,
       phase,
       voltage,
@@ -45,9 +46,13 @@ export async function savePowerTelemetry(
       power_factor,
       measured_at
     )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+
+    ON DUPLICATE KEY UPDATE
+      record_id = record_id
     `,
     [
+      data.recordId ?? null,
       data.deviceId,
       data.phase,
       electrical.voltage,

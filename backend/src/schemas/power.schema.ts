@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export const powerTelemetrySchema = z.object({
+  recordId: z.string().min(1).max(100).optional(),
   deviceId: z.string().min(1),
 
   timestamp: z.string().datetime({

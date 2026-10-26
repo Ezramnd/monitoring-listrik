@@ -20,8 +20,12 @@ export function updatePowerData(
     receivedAt: new Date().toISOString(),
   };
 
+  const previous = latestPowerData.get(data.deviceId);
+  // Replay must not replace a newer live measurement.
+  if (previous && Date.parse(data.timestamp) < Date.parse(previous.telemetry.timestamp)) {
+    return previous;
+  }
   latestPowerData.set(data.deviceId, stored);
-
   return stored;
 }
 
