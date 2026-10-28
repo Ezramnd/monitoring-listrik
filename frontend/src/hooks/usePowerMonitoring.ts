@@ -11,8 +11,12 @@ const API_URL =
 
 const DEVICE_ID = "PZEM-001";
 
+interface PowerActivity {
+  deviceId: string;
+}
+
 const MAX_CHART_POINTS = 60;
-const OFFLINE_TIMEOUT = 10000;
+const OFFLINE_TIMEOUT = 30000;
 
 export function usePowerMonitoring() {
   const [powerData, setPowerData] =
@@ -28,20 +32,36 @@ export function usePowerMonitoring() {
 
   const [now, setNow] = useState<number>(0);
 
+  const [stableOnline, setStableOnline] = useState(false);
+
   useEffect(() => {
     let active = true;
 
     const socket = io(API_URL);
 
-    function handlePowerUpdate(data: StoredPowerData) {
+    function handlePowerUpdate(
+      data: StoredPowerData,
+      isLiveUpdate = false
+    ) {
       if (!active || data.telemetry.deviceId !== DEVICE_ID) {
         return;
       }
 
       setPowerData(data);
-      setLastReceivedAt(
-        new Date(data.receivedAt).getTime()
-        );
+
+      if (isLiveUpdate) {
+        setLastReceivedAt(Date.now());
+      } else {
+        setLastReceivedAt((previous) => {
+          // Data awal tidak boleh menggantikan waktu
+          // penerimaan telemetry realtime.
+          if (previous !== null) {
+            return previous;
+          }
+
+          return new Date(data.receivedAt).getTime();
+        });
+      }
 
       const electrical = data.telemetry.electrical;
 
@@ -115,6 +135,10 @@ export function usePowerMonitoring() {
     }
     }
 
+    function handleLiveUpdate(data: StoredPowerData) {
+      handlePowerUpdate(data, true);
+    }
+
     function handleInitialData(data: StoredPowerData[]) {
       const device = data.find(
         (item) => item.telemetry.deviceId === DEVICE_ID
@@ -127,6 +151,18 @@ export function usePowerMonitoring() {
 
     function handleConnect() {
       setConnected(true);
+
+      // Tunggu telemetry baru setelah koneksi tersambung.
+      setLastReceivedAt(null);
+    }
+
+    function handlePowerActivity(data: PowerActivity) {
+      if (!active || data.deviceId !== DEVICE_ID) {
+        return;
+      }
+
+      // Waktu aktivitas dihitung saat event diterima browser.
+      setLastReceivedAt(Date.now());
     }
 
     function handleDisconnect() {
@@ -137,10 +173,9 @@ export function usePowerMonitoring() {
     socket.on("disconnect", handleDisconnect);
 
     socket.on("power:initial", handleInitialData);
-    socket.on("power:update", handlePowerUpdate);
-
-    void fetchInitialData();
-
+    socket.on("power:update", handleLiveUpdate);
+    socket.on("power:activity", handlePowerActivity);
+   
     const timer = window.setInterval(() => {
       setNow(Date.now());
     }, 1000);
@@ -153,18 +188,43 @@ export function usePowerMonitoring() {
       socket.off("connect", handleConnect);
       socket.off("disconnect", handleDisconnect);
       socket.off("power:initial", handleInitialData);
-      socket.off("power:update", handlePowerUpdate);
+      socket.off("power:update", handleLiveUpdate);
+      socket.off("power:activity", handlePowerActivity);
 
       socket.disconnect();
     };
   }, []);
 
-  const isOnline =
+  const detectedOnline =
     connected &&
     now > 0 &&
     lastReceivedAt !== null &&
     now - lastReceivedAt >= 0 &&
     now - lastReceivedAt < OFFLINE_TIMEOUT;
+
+  useEffect(() => {
+    // Jika perangkat terdeteksi ONLINE,
+    // langsung ubah status menjadi ONLINE.
+    if (detectedOnline) {
+      const timer = window.setTimeout(() => {
+        setStableOnline(true);
+      }, 0);
+
+      return () => window.clearTimeout(timer);
+    }
+
+    // Jika perangkat terdeteksi OFFLINE,
+    // tunggu 5 detik sebelum mengubah status.
+    const timer = window.setTimeout(() => {
+      setStableOnline(false);
+    }, 5000);
+
+    // Batalkan perubahan OFFLINE jika perangkat
+    // kembali ONLINE sebelum 5 detik.
+    return () => window.clearTimeout(timer);
+  }, [detectedOnline]);
+
+  const isOnline = stableOnline;
 
   return {
     powerData,

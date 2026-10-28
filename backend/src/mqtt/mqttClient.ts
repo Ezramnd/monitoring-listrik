@@ -53,6 +53,22 @@ export function startMqttClient(io: Server) {
         console.warn("[MQTT] Power deviceId mismatch");
         return;
       }
+      io.emit("power:activity", {
+        deviceId: data.deviceId,
+      });
+
+      // Perbarui data realtime segera setelah telemetry valid diterima.
+      // Penyimpanan MySQL tetap dilakukan secara terpisah.
+      const previous = getPowerData(data.deviceId);
+
+      if (
+        !previous ||
+        Date.parse(data.timestamp) >
+          Date.parse(previous.telemetry.timestamp)
+      ) {
+        const stored = updatePowerData(data);
+        io.emit("power:update", stored);
+      }
 
       void (async () => {
         try {
@@ -69,12 +85,7 @@ export function startMqttClient(io: Server) {
               if (error) console.error("[MQTT] ACK publish failed:", error);
             });
           }
-          // Replay of older data must not overwrite the live dashboard.
-          const previous = getPowerData(data.deviceId);
-          if (!previous || Date.parse(data.timestamp) >= Date.parse(previous.telemetry.timestamp)) {
-            const stored = updatePowerData(data);
-            io.emit("power:update", stored);
-          }
+         
           console.log(`[POWER] Stored: ${data.deviceId} | ${data.recordId ?? "LEGACY"}`);
         } catch (error: unknown) {
           console.error("[MySQL] Failed to save power telemetry:", error);
