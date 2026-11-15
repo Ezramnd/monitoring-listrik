@@ -9,6 +9,17 @@ import { processMotorEvents } from "../services/motorEventService.js";
 import { powerTelemetrySchema } from "../schemas/power.schema.js";
 import { updatePowerData, getPowerData } from "../services/powerStore.js";
 import { savePowerTelemetry } from "../repositories/powerRepository.js";
+import {
+  pm2120TelemetrySchema,
+} from "../schemas/pm2120.schema.js";
+
+import {
+  updatePM2120Data,
+} from "../services/pm2120Store.js";
+
+import {
+  savePM2120Telemetry,
+} from "../repositories/pm2120Repository.js";
 
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
@@ -31,6 +42,24 @@ export function startMqttClient(io: Server) {
       if (error) console.error("[MQTT] Power subscription failed:", error.message);
       else console.log("[MQTT] Subscribed to ipsrs/power/+/telemetry");
     });
+    client.subscribe(
+      env.pm2120MqttTopic,
+      { qos: 1 },
+      (error) => {
+
+        if (error) {
+          console.error(
+            "[MQTT] PM2120 subscription failed:",
+            error.message
+          );
+        } else {
+          console.log(
+            `[MQTT] Subscribed to ${env.pm2120MqttTopic}`
+          );
+        }
+
+      }
+    );
   });
 
   client.on("message", (topic, payload) => {
@@ -39,6 +68,119 @@ export function startMqttClient(io: Server) {
       rawData = JSON.parse(payload.toString());
     } catch {
       console.warn("[MQTT] Invalid JSON:", topic);
+      return;
+    }
+
+    // ==========================================
+    // PM2120 TELEMETRY HANDLER
+    // ==========================================
+
+    if (
+      /^ipsrs\/pm2120\/[^/]+\/telemetry$/.test(topic)
+    ) {
+
+      const result =
+        pm2120TelemetrySchema.safeParse(rawData);
+
+      if (!result.success) {
+
+        console.warn(
+          "[MQTT] Invalid PM2120 telemetry:",
+          result.error.issues
+        );
+
+        return;
+      }
+
+      const data = result.data;
+
+      const topicDeviceId = topic.split("/")[2];
+
+      if (data.deviceId !== topicDeviceId) {
+
+        console.warn(
+          "[MQTT] PM2120 deviceId mismatch:",
+          topic
+        );
+
+        return;
+      }
+
+      // Update realtime store.
+      const stored = updatePM2120Data(data);
+
+      const isLatest =
+        stored.telemetry.recordId === data.recordId &&
+        stored.telemetry.timestamp === data.timestamp;
+
+      if (isLatest) {
+        io.emit("pm2120:update", stored);
+      }
+
+      // Save to MySQL asynchronously.
+      void (async () => {
+
+        try {
+
+          await savePM2120Telemetry(data);
+
+          // Kirim ACK setelah database berhasil menyimpan.
+          if (data.recordId) {
+
+            const ackTopic =
+              `ipsrs/pm2120/${data.deviceId}/ack`;
+
+            const ackPayload = JSON.stringify({
+
+              recordId: data.recordId,
+              deviceId: data.deviceId,
+              status: "STORED",
+
+            });
+
+            client.publish(
+              ackTopic,
+              ackPayload,
+              {
+                qos: 1,
+                retain: false,
+              },
+              (error) => {
+
+                if (error) {
+                  console.error(
+                    "[MQTT] PM2120 ACK publish failed:",
+                    error.message
+                  );
+                }
+
+              }
+            );
+          }
+
+          console.log(
+            `[PM2120] Stored: ${data.deviceId} | ${data.recordId ?? "NO_RECORD_ID"}`
+          );
+
+        } catch (error: unknown) {
+
+          console.error(
+            "[MySQL] Failed to save PM2120 telemetry:",
+            error
+          );
+
+          io.emit("pm2120:storage:error", {
+
+            deviceId: data.deviceId,
+            recordId: data.recordId ?? null,
+            message: "Failed to store PM2120 telemetry",
+
+          });
+
+        }
+
+      })();
+
       return;
     }
 
@@ -109,6 +251,9 @@ export function startMqttClient(io: Server) {
       console.error(`[MQTT] Device ID mismatch: ${topic}`);
       return;
     }
+
+    console.log("[MQTT] Incoming topic:", topic);
+    
     const validation = validateTelemetry(data);
     if (!validation.valid) {
       console.warn(`[MQTT] Telemetry rejected: ${data.deviceId} | ${validation.reason}`);

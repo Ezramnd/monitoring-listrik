@@ -41,6 +41,15 @@ import {
   type ChartRange,
 } from "./repositories/powerRepository.js";
 
+import {
+  getAllPM2120Data,
+  getPM2120Data,
+} from "./services/pm2120Store.js";
+
+import {
+  getPM2120History,
+} from "./repositories/pm2120Repository.js";
+
 const app = express();
 
 app.use(
@@ -177,6 +186,95 @@ const io = createSocketServer(httpServer);
 
 const mqttClient = startMqttClient(io);
 
+// ==========================================
+// PM2120 API
+// ==========================================
+
+// Semua data terbaru PM2120.
+app.get("/api/pm2120", (_req, res) => {
+
+  res.json(getAllPM2120Data());
+
+});
+
+
+// Histori PM2120 dari MySQL.
+app.get(
+  "/api/pm2120/:deviceId/history",
+  async (req, res) => {
+
+    try {
+
+      const deviceId = String(req.params.deviceId);
+
+      const rawLimit = Number(
+        req.query.limit ?? 100
+      );
+
+      if (
+        !Number.isInteger(rawLimit) ||
+        rawLimit < 1 ||
+        rawLimit > 1000
+      ) {
+
+        res.status(400).json({
+          message: "limit must be between 1 and 1000",
+        });
+
+        return;
+      }
+
+      const history = await getPM2120History(
+        deviceId,
+        rawLimit
+      );
+
+      res.json({
+        deviceId,
+        count: history.length,
+        data: history,
+      });
+
+    } catch (error) {
+
+      console.error(
+        "[API] Failed to get PM2120 history:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Failed to retrieve PM2120 history",
+      });
+
+    }
+
+  }
+);
+
+
+// Data terbaru satu perangkat PM2120.
+app.get(
+  "/api/pm2120/:deviceId",
+  (req, res) => {
+
+    const deviceId = String(req.params.deviceId);
+
+    const data = getPM2120Data(deviceId);
+
+    if (!data) {
+
+      res.status(404).json({
+        message: "PM2120 device not found",
+      });
+
+      return;
+    }
+
+    res.json(data);
+
+  }
+);
+
 app.get("/api/power", (_req, res) => {
   res.json(getAllPowerData());
 });
@@ -238,9 +336,17 @@ app.get("/api/power/:deviceId", (req, res) => {
   res.json(data);
 });
 
-httpServer.listen(env.port, () => {
+httpServer.listen(env.port, "0.0.0.0", () => {
   console.log(
-    `[HTTP] Backend running on http://localhost:${env.port}`
+    `[HTTP] Backend running on http://0.0.0.0:${env.port}`
+  );
+
+  console.log(
+    `[HTTP] Local access: http://localhost:${env.port}`
+  );
+
+  console.log(
+    `[HTTP] Network access: http://192.168.1.105:${env.port}`
   );
 });
 

@@ -25,4 +25,8 @@ export const env = {
   telemetryFutureToleranceMs: Number(
   process.env.TELEMETRY_FUTURE_TOLERANCE_MS ?? 5000
   ),
+
+  pm2120MqttTopic:
+  process.env.PM2120_MQTT_TOPIC ??
+  "ipsrs/pm2120/+/telemetry",
 };

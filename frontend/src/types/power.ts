@@ -52,3 +52,22 @@ export interface PowerChartResponse {
   count: number;
   data: HistoricalChartPoint[];
 }
+
+// ==========================================
+// Power History Table
+// ==========================================
+
+export interface PowerHistoryRecord {
+  id: number;
+  deviceId: string;
+  phase: "R" | "S" | "T";
+  timestamp: string;
+  receivedAt: string;
+  electrical: SinglePhaseElectrical;
+}
+
+export interface PowerHistoryTableResponse {
+  deviceId: string;
+  count: number;
+  data: PowerHistoryRecord[];
+}

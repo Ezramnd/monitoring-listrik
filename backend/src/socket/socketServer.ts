@@ -20,6 +20,10 @@ import {
   getAllPowerData,
 } from "../services/powerStore.js";
 
+import {
+  getAllPM2120Data,
+} from "../services/pm2120Store.js";
+
 export function createSocketServer(httpServer: HTTPServer) {
   const io = new Server(httpServer, {
     cors: {
@@ -45,6 +49,11 @@ export function createSocketServer(httpServer: HTTPServer) {
     socket.emit(
       "power:initial",
       getAllPowerData()
+    );
+
+    socket.emit(
+      "pm2120:initial",
+      getAllPM2120Data()
     );
 
     socket.on("disconnect", () => {

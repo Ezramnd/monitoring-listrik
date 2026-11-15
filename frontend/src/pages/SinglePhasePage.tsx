@@ -29,6 +29,14 @@ import { PowerRangeSelector } from "@/components/power/PowerRangeSelector";
 
 import type { ChartRange } from "@/types/power";
 
+import {
+  PowerHistoryTable,
+} from "@/components/power/PowerHistoryTable";
+
+import {
+  usePowerHistoryTable,
+} from "@/hooks/usePowerHistoryTable";
+
 export default function SinglePhasePage() {
   const {
   powerData,
@@ -46,6 +54,12 @@ export default function SinglePhasePage() {
     loading: historyLoading,
     error: historyError,
   } = usePowerHistory(chartRange);
+
+  const {
+    data: tableData,
+    loading: tableLoading,
+    error: tableError,
+  } = usePowerHistoryTable();
 
   return (
     <div className="space-y-6 p-6">
@@ -176,6 +190,29 @@ export default function SinglePhasePage() {
         range={chartRange}
       />
     </div>
+
+    {/* ===================================== */}
+    {/* MYSQL MEASUREMENT HISTORY TABLE       */}
+    {/* ===================================== */}
+
+    <section className="space-y-4">
+      <div>
+        <h2 className="text-xl font-semibold">
+          Measurement History
+        </h2>
+
+        <p className="text-sm text-muted-foreground">
+          Detailed electrical measurement records
+          retrieved from MySQL
+        </p>
+      </div>
+
+      <PowerHistoryTable
+        data={tableData}
+        loading={tableLoading}
+        error={tableError}
+      />
+    </section>
   </div>
 
       <div className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">

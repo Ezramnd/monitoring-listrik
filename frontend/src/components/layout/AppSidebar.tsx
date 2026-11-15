@@ -42,6 +42,11 @@ const monitoringNavigation = [
     icon: Activity,
     url: "/monitoring/3-phase",
   },
+  {
+    title: "Monitoring PM2120",
+    icon: Gauge,
+    url: "/monitoring/pm2120",
+  },
 ];
 
 const futureNavigation = [

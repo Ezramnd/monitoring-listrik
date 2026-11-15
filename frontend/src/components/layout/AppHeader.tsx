@@ -27,6 +27,10 @@ const pageInformation: Record<
     title: "Three Phase Monitoring",
     description: "Three-Phase Star–Delta Motor",
   },
+  "/monitoring/pm2120": {
+    title: "PM2120 Power Meter",
+    description: "Three-Phase Power Meter Monitoring",
+  },
 };
 
 export function AppHeader() {

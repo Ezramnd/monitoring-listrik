@@ -9,6 +9,7 @@ import { DashboardLayout } from "@/components/layout/DashboardLayout";
 
 import Dashboard from "@/pages/Dashboard";
 import SinglePhasePage from "@/pages/SinglePhasePage";
+import PM2120Page from "@/pages/PM2120Page";
 
 function App() {
   return (
@@ -38,6 +39,10 @@ function App() {
           <Route
             path="*"
             element={<Navigate to="/dashboard" replace />}
+          />
+          <Route
+            path="/monitoring/pm2120"
+            element={<PM2120Page />}
           />
         </Routes>
       </DashboardLayout>
