@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Settings,
   Zap,
+  Terminal,
 } from "lucide-react";
 
 import { NavLink, useLocation, } from "react-router-dom";
@@ -46,6 +47,14 @@ const monitoringNavigation = [
     title: "Monitoring PM2120",
     icon: Gauge,
     url: "/monitoring/pm2120",
+  },
+];
+
+const diagnosticsNavigation = [
+  {
+    title: "Remote Serial Monitor",
+    icon: Terminal,
+    url: "/remote-serial",
   },
 ];
 
@@ -141,6 +150,46 @@ export function AppSidebar() {
               ))}
             </SidebarMenu>
           </SidebarGroupContent>
+        </SidebarGroup>
+
+                {/* DIAGNOSTICS */}
+
+        <SidebarGroup>
+
+          <SidebarGroupLabel>
+            Diagnostics
+          </SidebarGroupLabel>
+
+          <SidebarGroupContent>
+
+            <SidebarMenu>
+
+              {diagnosticsNavigation.map((item) => (
+
+                <SidebarMenuItem key={item.title}>
+
+                  <SidebarMenuButton
+                    render={<NavLink to={item.url} />}
+                    tooltip={item.title}
+                    isActive={
+                      location.pathname === item.url
+                    }
+                  >
+
+                    <item.icon className="size-4" />
+
+                    <span>{item.title}</span>
+
+                  </SidebarMenuButton>
+
+                </SidebarMenuItem>
+
+              ))}
+
+            </SidebarMenu>
+
+          </SidebarGroupContent>
+
         </SidebarGroup>
 
         {/* FUTURE FEATURES */}

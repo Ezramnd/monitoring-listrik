@@ -14,8 +14,16 @@ export const pool = mysql.createPool({
   ),
   queueLimit: 0,
 
-  timezone: "Z",
+  timezone: "+07:00",
   dateStrings: true,
+});
+
+pool.on("connection", (connection) => {
+
+  connection.query(
+    "SET time_zone = '+07:00'"
+  );
+
 });
 
 export async function testDatabaseConnection() {

@@ -113,8 +113,8 @@ export async function getPowerHistory(
       frequency: Number(row.frequency),
       powerFactor: Number(row.power_factor),
     },
-    timestamp: `${row.measured_at.replace(" ", "T")}Z`,
-    receivedAt: `${row.received_at.replace(" ", "T")}Z`,
+    timestamp: `${row.measured_at.replace(" ", "T")}+07:00`,
+    receivedAt: `${row.received_at.replace(" ", "T")}+07:00`,
   }));
 }
 

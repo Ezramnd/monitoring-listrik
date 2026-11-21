@@ -1,6 +1,7 @@
 
 import {
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -10,7 +11,8 @@ import { socket } from "@/lib/socket";
 const API_URL =
   import.meta.env.VITE_API_URL ?? "http://localhost:3000";
 
-const OFFLINE_TIMEOUT = 10_000;
+const OFFLINE_TIMEOUT = 5_000;
+const FUTURE_TOLERANCE_MS = 5_000;
 
 // ======================================
 // SOCKET CONNECTION SUBSCRIPTION
@@ -46,6 +48,14 @@ const getServerSocketConnection = () => false;
 // INTERFACES
 // ======================================
 
+
+// ======================================
+// INTERFACES
+// ======================================
+
+// Nilai pengukuran boleh berupa angka atau null.
+export type PM2120NullableNumber = number | null;
+
 export interface PM2120Telemetry {
   recordId?: string;
   deviceId: string;
@@ -54,38 +64,45 @@ export interface PM2120Telemetry {
 
   electrical: {
     voltage: {
-      l1n: number;
-      l2n: number;
-      l3n: number;
-      l12: number;
-      l23: number;
-      l31: number;
+      l1n: PM2120NullableNumber;
+      l2n: PM2120NullableNumber;
+      l3n: PM2120NullableNumber;
+
+      l12: PM2120NullableNumber;
+      l23: PM2120NullableNumber;
+      l31: PM2120NullableNumber;
     };
 
     current: {
-      l1: number;
-      l2: number;
-      l3: number;
-      neutral: number;
+      l1: PM2120NullableNumber;
+      l2: PM2120NullableNumber;
+      l3: PM2120NullableNumber;
+      neutral: PM2120NullableNumber;
     };
 
     activePower: {
-      l1: number;
-      l2: number;
-      l3: number;
-      total: number;
+      l1: PM2120NullableNumber;
+      l2: PM2120NullableNumber;
+      l3: PM2120NullableNumber;
+      total: PM2120NullableNumber;
     };
 
-    activeEnergyTotal: number;
+    activeEnergyTotal: PM2120NullableNumber;
 
     truePowerFactor: {
-      l1: number;
-      l2: number;
-      l3: number;
-      total: number;
+      l1: PM2120NullableNumber;
+      l2: PM2120NullableNumber;
+      l3: PM2120NullableNumber;
+      total: PM2120NullableNumber;
     };
   };
 }
+
+export interface StoredPM2120Data {
+  telemetry: PM2120Telemetry;
+  receivedAt: string;
+}
+
 
 export interface StoredPM2120Data {
   telemetry: PM2120Telemetry;
@@ -101,6 +118,11 @@ export function usePM2120Realtime(
 ) {
   const [data, setData] =
     useState<StoredPM2120Data | null>(null);
+
+  const [history, setHistory] =
+    useState<StoredPM2120Data[]>([]);
+
+  const lastLiveReceivedAtRef = useRef<number | null>(null);
 
   const connected = useSyncExternalStore(
     subscribeSocketConnection,
@@ -133,6 +155,27 @@ export function usePM2120Realtime(
 
       const currentTime = Date.now();
 
+      // Defensive client-side check. The backend should already filter
+      // stale records, but the dashboard must not mark delayed data as live.
+      if (isLive) {
+        const sampleTime = Date.parse(incoming.telemetry.timestamp);
+        const sampleAge = currentTime - sampleTime;
+
+        if (
+          !Number.isFinite(sampleTime) ||
+          sampleAge > OFFLINE_TIMEOUT ||
+          sampleAge < -FUTURE_TOLERANCE_MS
+        ) {
+          console.warn(
+            "[PM2120] Ignoring stale/future realtime event:",
+            incoming.telemetry.recordId,
+            "ageMs:",
+            sampleAge
+          );
+          return;
+        }
+      }
+
       setNow(currentTime);
 
       setData((previous) => {
@@ -147,17 +190,46 @@ export function usePM2120Realtime(
         return incoming;
       });
 
-      if (isLive) {
-        setLastReceivedAt(currentTime);
-      } else {
-        setLastReceivedAt((previous) => {
-          return (
-            previous ??
-            new Date(incoming.receivedAt).getTime()
-          );
-        });
-      }
-    }
+      
+  if (isLive) {
+    const previousLiveAt = lastLiveReceivedAtRef.current;
+
+    const startsNewSession =
+      previousLiveAt === null ||
+      currentTime - previousLiveAt >= OFFLINE_TIMEOUT;
+
+    lastLiveReceivedAtRef.current = currentTime;
+
+    setLastReceivedAt(currentTime);
+
+    setHistory((previous) => {
+      const base = startsNewSession ? [] : previous;
+
+      const incomingKey =
+        incoming.telemetry.recordId ??
+        `${incoming.telemetry.deviceId}-${incoming.telemetry.timestamp}`;
+
+      const exists = base.some((item) => {
+        const itemKey =
+          item.telemetry.recordId ??
+          `${item.telemetry.deviceId}-${item.telemetry.timestamp}`;
+
+        return itemKey === incomingKey;
+      });
+
+      if (exists) return base;
+
+      return [incoming, ...base].slice(0, 20);
+    });
+  }else {
+    setLastReceivedAt((previous) => {
+      return (
+        previous ??
+        new Date(incoming.receivedAt).getTime()
+      );
+    });
+  }
+}
 
     // ======================================
     // INITIAL DATA FROM SOCKET.IO
@@ -278,20 +350,54 @@ export function usePM2120Realtime(
     };
   }, [deviceId]);
 
+  
   // ======================================
   // DEVICE ONLINE STATUS
   // ======================================
 
+      
+    
+  // ======================================
+  // DEVICE ONLINE STATUS
+  // ======================================
+
+  // Menghitung waktu sejak data terakhir diterima
+  const receiveAge =
+    lastReceivedAt !== null
+      ? now - lastReceivedAt
+      : Infinity;
+
+  const sampleTimestamp = data
+    ? Date.parse(data.telemetry.timestamp)
+    : Number.NaN;
+
+  const sampleAge = now - sampleTimestamp;
+
+  const isSampleFresh =
+    Number.isFinite(sampleTimestamp) &&
+    sampleAge >= -FUTURE_TOLERANCE_MS &&
+    sampleAge < OFFLINE_TIMEOUT;
+
   const isOnline =
-    connected &&
     lastReceivedAt !== null &&
-    now - lastReceivedAt >= 0 &&
-    now - lastReceivedAt < OFFLINE_TIMEOUT;
+    receiveAge >= 0 &&
+    receiveAge < OFFLINE_TIMEOUT &&
+    isSampleFresh;
+
+  const displayHistory = isOnline ? history : [];
+
+  // ======================================
+  // DISPLAY DATA
+  // ======================================
+
+  const displayData = isOnline ? data : null;
 
   return {
-    data,
+    data: displayData,
+    history: displayHistory,
     connected,
     isOnline,
     lastReceivedAt,
   };
+  
 }

@@ -15,11 +15,24 @@ import {
 
 import {
   updatePM2120Data,
+  getPM2120Data,
 } from "../services/pm2120Store.js";
 
 import {
-  savePM2120Telemetry,
-} from "../repositories/pm2120Repository.js";
+  recordRemoteSerialLog,
+  updateRemoteSerialDevice,
+  getRemoteSerialDevices,
+  type RemoteSerialLevel,
+} from "../services/remoteSerialStore.js";
+
+import {
+  notifyPM2120Telemetry,
+} from "../services/telegramService.js";
+
+// Only recent PM2120 measurements may update the realtime store/dashboard.
+// Older messages are still stored in MySQL as historical telemetry.
+const PM2120_LIVE_MAX_AGE_MS = 5_000;
+const PM2120_FUTURE_TOLERANCE_MS = 5_000;
 
 export function startMqttClient(io: Server) {
   const client = mqtt.connect(env.mqttUrl, {
@@ -60,14 +73,216 @@ export function startMqttClient(io: Server) {
 
       }
     );
-  });
 
+    // ==========================================================
+    // REMOTE SERIAL LOG SUBSCRIPTION
+    // ==========================================================
+
+    client.subscribe(
+      "ipsrs/esp32/+/logs",
+      { qos: 0 },
+      (error) => {
+
+        if (error) {
+
+          console.error(
+            "[MQTT] Remote Serial log subscription failed:",
+            error.message
+          );
+
+        } else {
+
+          console.log(
+            "[MQTT] Subscribed to ipsrs/esp32/+/logs"
+          );
+
+        }
+
+      }
+    );
+
+
+    // ==========================================================
+    // REMOTE SERIAL DEVICE STATUS SUBSCRIPTION
+    // ==========================================================
+
+    client.subscribe(
+      "ipsrs/esp32/+/status",
+      { qos: 1 },
+      (error) => {
+
+        if (error) {
+
+          console.error(
+            "[MQTT] Remote Serial status subscription failed:",
+            error.message
+          );
+
+        } else {
+
+          console.log(
+            "[MQTT] Subscribed to ipsrs/esp32/+/status"
+          );
+
+        }
+
+      }
+    );
+  });
+ 
   client.on("message", (topic, payload) => {
+
+    console.log(
+      `[MQTT RX] Topic: ${topic} | Bytes: ${payload.length}`
+    );
+  
     let rawData: unknown;
     try {
       rawData = JSON.parse(payload.toString());
     } catch {
       console.warn("[MQTT] Invalid JSON:", topic);
+      return;
+    }
+
+    // ==========================================================
+    // REMOTE SERIAL LOG HANDLER
+    // ==========================================================
+
+    const remoteLogMatch = topic.match(
+      /^ipsrs\/esp32\/([^/]+)\/logs$/
+    );
+
+    if (remoteLogMatch) {
+
+      const topicDeviceId = remoteLogMatch[1];
+
+      if (
+        typeof rawData !== "object" ||
+        rawData === null ||
+        Array.isArray(rawData)
+      ) {
+        return;
+      }
+
+      const data = rawData as Record<string, unknown>;
+
+      const allowedLevels = [
+        "INFO",
+        "WARNING",
+        "ERROR",
+        "DEBUG",
+      ];
+
+      if (
+        data.deviceId !== topicDeviceId ||
+        !allowedLevels.includes(
+          String(data.level)
+        ) ||
+        typeof data.message !== "string"
+      ) {
+
+        console.warn(
+          "[REMOTE SERIAL] Invalid log payload:",
+          topic
+        );
+
+        return;
+      }
+
+      const log = recordRemoteSerialLog({
+
+        deviceId: topicDeviceId,
+
+        level: data.level as RemoteSerialLevel,
+
+        message: data.message.slice(0, 500),
+
+        timestamp:
+          typeof data.timestamp === "string"
+            ? data.timestamp
+            : undefined,
+
+        uptimeMs:
+          typeof data.uptimeMs === "number"
+            ? data.uptimeMs
+            : undefined,
+
+      });
+
+      // Log hanya dikirim ke browser yang
+      // sudah mengautentikasi dan memilih perangkat ini.
+
+      io.to(
+        `remote-serial:device:${topicDeviceId}`
+      ).emit(
+        "esp32:log",
+        log
+      );
+
+      return;
+    }
+
+
+    // ==========================================================
+    // REMOTE SERIAL STATUS HANDLER
+    // ==========================================================
+
+    const remoteStatusMatch = topic.match(
+      /^ipsrs\/esp32\/([^/]+)\/status$/
+    );
+
+    if (remoteStatusMatch) {
+
+      const topicDeviceId = remoteStatusMatch[1];
+
+      if (
+        typeof rawData !== "object" ||
+        rawData === null ||
+        Array.isArray(rawData)
+      ) {
+        return;
+      }
+
+      const data = rawData as Record<string, unknown>;
+
+      if (
+        data.deviceId !== topicDeviceId ||
+        (
+          data.status !== "online" &&
+          data.status !== "offline"
+        )
+      ) {
+
+        console.warn(
+          "[REMOTE SERIAL] Invalid device status:",
+          topic
+        );
+
+        return;
+      }
+
+      const device = updateRemoteSerialDevice(
+        topicDeviceId,
+        data.status,
+        typeof data.uptimeMs === "number"
+          ? data.uptimeMs
+          : undefined
+      );
+
+      io.to(
+        "remote-serial:authenticated"
+      ).emit(
+        "remote-serial:devices",
+        getRemoteSerialDevices()
+      );
+
+      io.to(
+        `remote-serial:device:${topicDeviceId}`
+      ).emit(
+        "esp32:status",
+        device
+      );
+
       return;
     }
 
@@ -77,7 +292,12 @@ export function startMqttClient(io: Server) {
 
     if (
       /^ipsrs\/pm2120\/[^/]+\/telemetry$/.test(topic)
+      
     ) {
+
+      console.log(
+        `[PM2120] Topic matched: ${topic}`
+      );
 
       const result =
         pm2120TelemetrySchema.safeParse(rawData);
@@ -94,6 +314,51 @@ export function startMqttClient(io: Server) {
 
       const data = result.data;
 
+
+      const missingMeasurements = [
+
+        ["voltage.l1n", data.electrical.voltage.l1n],
+        ["voltage.l2n", data.electrical.voltage.l2n],
+        ["voltage.l3n", data.electrical.voltage.l3n],
+
+        ["voltage.l12", data.electrical.voltage.l12],
+        ["voltage.l23", data.electrical.voltage.l23],
+        ["voltage.l31", data.electrical.voltage.l31],
+
+        ["current.l1", data.electrical.current.l1],
+        ["current.l2", data.electrical.current.l2],
+        ["current.l3", data.electrical.current.l3],
+        ["current.neutral", data.electrical.current.neutral],
+
+        ["activePower.l1", data.electrical.activePower.l1],
+        ["activePower.l2", data.electrical.activePower.l2],
+        ["activePower.l3", data.electrical.activePower.l3],
+        ["activePower.total", data.electrical.activePower.total],
+
+        ["activeEnergyTotal", data.electrical.activeEnergyTotal],
+
+        ["truePowerFactor.l1", data.electrical.truePowerFactor.l1],
+        ["truePowerFactor.l2", data.electrical.truePowerFactor.l2],
+        ["truePowerFactor.l3", data.electrical.truePowerFactor.l3],
+        ["truePowerFactor.total", data.electrical.truePowerFactor.total],
+
+      ].filter(([, value]) => value === null)
+        .map(([name]) => name);
+
+      if (missingMeasurements.length > 0) {
+
+        console.warn(
+          `[PM2120] Partial telemetry accepted: ${data.deviceId} | ` +
+          `Unavailable: ${missingMeasurements.join(", ")}`
+        );
+
+      }
+
+
+      console.log(
+        `[PM2120] Valid telemetry: ${data.recordId} | ${data.timestamp}`
+      );
+
       const topicDeviceId = topic.split("/")[2];
 
       if (data.deviceId !== topicDeviceId) {
@@ -105,81 +370,45 @@ export function startMqttClient(io: Server) {
 
         return;
       }
+      
+      // Strict realtime gate:
+      // a delayed SD replay must never refresh the live dashboard.
+      const timestampMs = Date.parse(data.timestamp);
+      const ageMs = Date.now() - timestampMs;
 
-      // Update realtime store.
-      const stored = updatePM2120Data(data);
+      const isFreshForRealtime =
+        Number.isFinite(timestampMs) &&
+        ageMs <= PM2120_LIVE_MAX_AGE_MS &&
+        ageMs >= -PM2120_FUTURE_TOLERANCE_MS;
 
-      const isLatest =
-        stored.telemetry.recordId === data.recordId &&
-        stored.telemetry.timestamp === data.timestamp;
+      const previous = getPM2120Data(data.deviceId);
+      const previousTimestampMs = previous
+        ? Date.parse(previous.telemetry.timestamp)
+        : Number.NEGATIVE_INFINITY;
 
-      if (isLatest) {
+      const isNewMeasurement =
+        !previous ||
+        timestampMs > previousTimestampMs ||
+        (
+          timestampMs === previousTimestampMs &&
+          data.recordId !== previous.telemetry.recordId
+        );
+
+      if (isFreshForRealtime && isNewMeasurement) {
+        const stored = updatePM2120Data(data);
+
+        // Only fresh measurements are broadcast to realtime clients.
         io.emit("pm2120:update", stored);
+
+        // Only fresh measurements trigger realtime Telegram analysis.
+        void notifyPM2120Telemetry(data);
+      } else {
+        console.warn(
+          `[PM2120] History-only telemetry; not broadcast to dashboard. ` +
+          `device=${data.deviceId}, ageMs=${Number.isFinite(ageMs) ? ageMs : "invalid"}, ` +
+          `recordId=${data.recordId ?? "NO_RECORD_ID"}`
+        );
       }
-
-      // Save to MySQL asynchronously.
-      void (async () => {
-
-        try {
-
-          await savePM2120Telemetry(data);
-
-          // Kirim ACK setelah database berhasil menyimpan.
-          if (data.recordId) {
-
-            const ackTopic =
-              `ipsrs/pm2120/${data.deviceId}/ack`;
-
-            const ackPayload = JSON.stringify({
-
-              recordId: data.recordId,
-              deviceId: data.deviceId,
-              status: "STORED",
-
-            });
-
-            client.publish(
-              ackTopic,
-              ackPayload,
-              {
-                qos: 1,
-                retain: false,
-              },
-              (error) => {
-
-                if (error) {
-                  console.error(
-                    "[MQTT] PM2120 ACK publish failed:",
-                    error.message
-                  );
-                }
-
-              }
-            );
-          }
-
-          console.log(
-            `[PM2120] Stored: ${data.deviceId} | ${data.recordId ?? "NO_RECORD_ID"}`
-          );
-
-        } catch (error: unknown) {
-
-          console.error(
-            "[MySQL] Failed to save PM2120 telemetry:",
-            error
-          );
-
-          io.emit("pm2120:storage:error", {
-
-            deviceId: data.deviceId,
-            recordId: data.recordId ?? null,
-            message: "Failed to store PM2120 telemetry",
-
-          });
-
-        }
-
-      })();
 
       return;
     }

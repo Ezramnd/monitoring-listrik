@@ -1,5 +1,19 @@
 import "dotenv/config";
 
+function optionalNumber(
+  value: string | undefined
+): number | undefined {
+  if (!value || value.trim() === "") {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed)
+    ? parsed
+    : undefined;
+}
+
 export const env = {
   port: Number(process.env.PORT ?? 3000),
 
@@ -18,15 +32,51 @@ export const env = {
   mqttTopic:
     process.env.MQTT_TOPIC ?? "ipsrs/motor/+/telemetry",
 
-  telemetryMaxAgeMs: Number(
-  process.env.TELEMETRY_MAX_AGE_MS ?? 30000
+  telemetryFutureToleranceMs: Number(
+    process.env.TELEMETRY_FUTURE_TOLERANCE_MS ?? 5000
   ),
 
-  telemetryFutureToleranceMs: Number(
-  process.env.TELEMETRY_FUTURE_TOLERANCE_MS ?? 5000
+  telemetryMaxAgeMs: Number(
+    process.env.TELEMETRY_MAX_AGE_MS ?? 30000
   ),
 
   pm2120MqttTopic:
   process.env.PM2120_MQTT_TOPIC ??
   "ipsrs/pm2120/+/telemetry",
+
+    // TELEGRAM
+  telegramBotToken:
+    process.env.TELEGRAM_BOT_TOKEN ?? "",
+
+  telegramChatId:
+    process.env.TELEGRAM_CHAT_ID ?? "",
+
+  // PM2120 ALERT THRESHOLD
+  pm2120VoltageMin: optionalNumber(
+    process.env.PM2120_VOLTAGE_MIN
+  ),
+
+  pm2120VoltageMax: optionalNumber(
+    process.env.PM2120_VOLTAGE_MAX
+  ),
+
+  pm2120CurrentMax: optionalNumber(
+    process.env.PM2120_CURRENT_MAX
+  ),
+
+  pm2120PowerFactorMin: optionalNumber(
+    process.env.PM2120_POWER_FACTOR_MIN
+  ),
+
+  pm2120StorageToken:
+    process.env.PM2120_STORAGE_TOKEN ?? "",
+
+  // REMOTE SERIAL AUTHENTICATION
+
+  remoteSerialAccessKey:
+  process.env.REMOTE_SERIAL_ACCESS_KEY ?? "",
+
+  remoteSerialTokenSecret:
+  process.env.REMOTE_SERIAL_TOKEN_SECRET ?? "",
 };
+

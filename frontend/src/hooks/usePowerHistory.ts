@@ -8,7 +8,7 @@ import type {
 
 const API_URL =
   import.meta.env.VITE_API_URL ??
-  "http://localhost:3000";
+  "http://10.82.3.98:3000";
 
 const DEVICE_ID = "PZEM-001";
 

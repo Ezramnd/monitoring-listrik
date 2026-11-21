@@ -11,6 +11,8 @@ import Dashboard from "@/pages/Dashboard";
 import SinglePhasePage from "@/pages/SinglePhasePage";
 import PM2120Page from "@/pages/PM2120Page";
 
+import RemoteSerialPage from "@/pages/RemoteSerialPage";
+
 function App() {
   return (
     <BrowserRouter>
@@ -35,14 +37,17 @@ function App() {
             path="/monitoring/3-phase"
             element={<Dashboard />}
           />
-
-          <Route
-            path="*"
-            element={<Navigate to="/dashboard" replace />}
-          />
           <Route
             path="/monitoring/pm2120"
             element={<PM2120Page />}
+          />
+          <Route
+            path="/remote-serial"
+            element={<RemoteSerialPage />}
+          />
+          <Route
+            path="*"
+            element={<Navigate to="/dashboard" replace />}
           />
         </Routes>
       </DashboardLayout>

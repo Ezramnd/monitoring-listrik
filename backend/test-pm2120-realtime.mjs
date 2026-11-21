@@ -66,9 +66,9 @@ function generateTelemetry() {
 
   // Voltage phase to neutral.
 
-  const l1n = random(228, 232, 1);
-  const l2n = random(228, 232, 1);
-  const l3n = random(228, 232, 1);
+  const l1n = random(190, 300, 1);
+  const l2n = random(190, 300, 1);
+  const l3n = random(190, 300, 1);
 
 
   // Voltage phase to phase.

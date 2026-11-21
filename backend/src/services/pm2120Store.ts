@@ -31,7 +31,7 @@ export function updatePM2120Data(
 
   const stored: StoredPM2120Data = {
     telemetry: data,
-    receivedAt: new Date().toISOString(),
+    receivedAt: getCurrentWIBTimestamp(),
   };
 
   latestPM2120Data.set(
@@ -41,6 +41,31 @@ export function updatePM2120Data(
 
   return stored;
 }
+
+export function getCurrentWIBTimestamp(): string {
+
+    const parts = new Intl.DateTimeFormat(
+      "en-CA",
+      {
+        timeZone: "Asia/Jakarta",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }
+    ).formatToParts(new Date());
+
+    const get = (type: string) =>
+      parts.find(part => part.type === type)?.value ?? "00";
+
+    return (
+      `${get("year")}-${get("month")}-${get("day")}T` +
+      `${get("hour")}:${get("minute")}:${get("second")}+07:00`
+    );
+  }
 
 export function getPM2120Data(
   deviceId: string

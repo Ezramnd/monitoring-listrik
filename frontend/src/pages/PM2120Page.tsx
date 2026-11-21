@@ -22,6 +22,29 @@ import {
   usePM2120Realtime,
 } from "@/hooks/usePM2120Realtime";
 
+import {
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell,
+  TableCaption,
+} from "@/components/ui/table";
+
+import {
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+
+import {
+  Database,
+} from "lucide-react";
+
+import {
+  usePM2120History,
+} from "@/hooks/usePM2120History";
+
 // ==========================================
 // CONFIGURATION
 // ==========================================
@@ -29,20 +52,56 @@ import {
 const DEVICE_ID = "PM2120-001";
 
 // ==========================================
-// FORMAT NUMBER
+// FORMAT NUMBER - NULL SAFE
 // ==========================================
 
+// ==========================================
+// FORMAT DATE TIME - WIB (UTC+7)
+// ==========================================
+
+function formatDateTime(
+  value: string | number | Date | null | undefined
+): string {
+
+  if (
+    value === null ||
+    value === undefined ||
+    value === ""
+  ) {
+    return "—";
+  }
+
+  const date = value instanceof Date
+    ? value
+    : new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return new Intl.DateTimeFormat("id-ID", {
+    timeZone: "Asia/Jakarta",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(date);
+}
+
 function formatValue(
-  value: number | undefined,
+  value: number | null | undefined,
   decimals = 2
 ): string {
 
   if (
-    value === undefined ||
     value === null ||
+    value === undefined ||
     !Number.isFinite(value)
   ) {
-    return "--";
+    return "—";
   }
 
   return value.toFixed(decimals);
@@ -162,6 +221,17 @@ export default function PM2120Page() {
     isOnline,
   } = usePM2120Realtime(DEVICE_ID);
 
+  const {
+    rows: mysqlRows,
+    total: mysqlTotal,
+    totalPages: mysqlTotalPages,
+    page: mysqlPage,
+    loading: mysqlLoading,
+    error: mysqlError,
+    setPage: setMysqlPage,
+    refresh: refreshMysqlHistory,
+  } = usePM2120History(DEVICE_ID);
+
   const electrical = data?.telemetry.electrical;
 
   const lastUpdate = data?.telemetry.timestamp
@@ -170,6 +240,7 @@ export default function PM2120Page() {
       ).toLocaleString("id-ID", {
         dateStyle: "medium",
         timeStyle: "medium",
+        timeZone: "Asia/Jakarta",
       })
     : "Belum ada data";
 
@@ -490,6 +561,237 @@ export default function PM2120Page() {
         />
 
       </MetricSection>
+
+      
+   
+{/* ================================== */}
+{/* MYSQL HISTORY TABLE */}
+{/* ================================== */}
+
+<Card>
+
+  <CardHeader>
+
+    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+
+      <div>
+        <CardTitle className="flex items-center gap-2">
+          <Database className="size-5" />
+          Histori Pengukuran PM2120
+        </CardTitle>
+
+        <p className="mt-1 text-sm text-muted-foreground">
+          Seluruh data pengukuran yang tersimpan di database MySQL.
+        </p>
+      </div>
+
+      <button
+        type="button"
+        onClick={refreshMysqlHistory}
+        disabled={mysqlLoading}
+        className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50"
+      >
+        <RefreshCw
+          className={`size-4 ${mysqlLoading ? "animate-spin" : ""}`}
+        />
+        Refresh Data
+      </button>
+
+    </div>
+
+    <div className="flex flex-wrap gap-2 pt-3">
+
+      <Badge variant="outline">
+        Total: {mysqlTotal.toLocaleString("id-ID")} records
+      </Badge>
+
+      <Badge variant="secondary">
+        50 records per halaman
+      </Badge>
+
+    </div>
+
+  </CardHeader>
+
+  <CardContent>
+
+    {mysqlError && (
+      <div className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">
+        Gagal mengambil data MySQL: {mysqlError}
+      </div>
+    )}
+
+    {mysqlLoading && mysqlRows.length === 0 && (
+      <div className="py-10 text-center text-sm text-muted-foreground">
+        Memuat data dari database MySQL...
+      </div>
+    )}
+
+    {!mysqlLoading &&
+      !mysqlError &&
+      mysqlRows.length === 0 && (
+        <div className="py-10 text-center text-sm text-muted-foreground">
+          Belum ada data pengukuran di database.
+        </div>
+    )}
+
+    {mysqlRows.length > 0 && (
+
+      <Table className="min-w-[2200px]">
+
+        <TableCaption>
+          Histori pengukuran PM2120 dari database MySQL.
+        </TableCaption>
+
+        <TableHeader>
+
+          <TableRow>
+
+            <TableHead>Waktu Ukur</TableHead>
+            <TableHead>Waktu Diterima</TableHead>
+
+            <TableHead>V L1-N</TableHead>
+            <TableHead>V L2-N</TableHead>
+            <TableHead>V L3-N</TableHead>
+            <TableHead>V L1-L2</TableHead>
+            <TableHead>V L2-L3</TableHead>
+            <TableHead>V L3-L1</TableHead>
+
+            <TableHead>I L1</TableHead>
+            <TableHead>I L2</TableHead>
+            <TableHead>I L3</TableHead>
+            <TableHead>I Neutral</TableHead>
+
+            <TableHead>P L1</TableHead>
+            <TableHead>P L2</TableHead>
+            <TableHead>P L3</TableHead>
+            <TableHead>P Total</TableHead>
+
+            <TableHead>Energy</TableHead>
+
+            <TableHead>PF L1</TableHead>
+            <TableHead>PF L2</TableHead>
+            <TableHead>PF L3</TableHead>
+            <TableHead>PF Total</TableHead>
+
+          </TableRow>
+
+        </TableHeader>
+
+        <TableBody>
+
+          {mysqlRows.map((row) => {
+
+            const e = row.electrical;
+
+            const values = [
+
+              formatValue(e.voltage.l1n, 1),
+              formatValue(e.voltage.l2n, 1),
+              formatValue(e.voltage.l3n, 1),
+              formatValue(e.voltage.l12, 1),
+              formatValue(e.voltage.l23, 1),
+              formatValue(e.voltage.l31, 1),
+
+              formatValue(e.current.l1),
+              formatValue(e.current.l2),
+              formatValue(e.current.l3),
+              formatValue(e.current.neutral),
+
+              formatValue(e.activePower.l1, 3),
+              formatValue(e.activePower.l2, 3),
+              formatValue(e.activePower.l3, 3),
+              formatValue(e.activePower.total, 3),
+
+              formatValue(e.activeEnergyTotal, 3),
+
+              formatValue(e.truePowerFactor.l1, 3),
+              formatValue(e.truePowerFactor.l2, 3),
+              formatValue(e.truePowerFactor.l3, 3),
+              formatValue(e.truePowerFactor.total, 3),
+
+            ];
+
+            return (
+
+              <TableRow key={row.id}>
+
+                <TableCell className="whitespace-nowrap">
+                  {formatDateTime(row.timestamp)}
+                </TableCell>
+
+                <TableCell className="whitespace-nowrap">
+                  {formatDateTime(row.receivedAt)}
+                </TableCell>
+
+                {values.map((value, index) => (
+
+                  <TableCell
+                    key={index}
+                    className="text-right tabular-nums"
+                  >
+                    {value}
+                  </TableCell>
+
+                ))}
+
+              </TableRow>
+
+            );
+
+          })}
+
+        </TableBody>
+
+      </Table>
+
+    )}
+
+    {/* PAGINATION */}
+
+    <div className="mt-5 flex flex-col justify-between gap-3 border-t pt-4 sm:flex-row sm:items-center">
+
+      <p className="text-sm text-muted-foreground">
+        Halaman {mysqlPage} dari {mysqlTotalPages}
+        {" | "}
+        Total {mysqlTotal.toLocaleString("id-ID")} records
+      </p>
+
+      <div className="flex items-center gap-2">
+
+        <button
+          type="button"
+          disabled={mysqlPage <= 1 || mysqlLoading}
+          onClick={() => setMysqlPage((p) => p - 1)}
+          className="inline-flex items-center gap-1 rounded-md border px-3 py-2 text-sm hover:bg-muted disabled:opacity-40"
+        >
+          <ChevronLeft className="size-4" />
+          Sebelumnya
+        </button>
+
+        <button
+          type="button"
+          disabled={
+            mysqlPage >= mysqlTotalPages ||
+            mysqlLoading ||
+            mysqlTotal === 0
+          }
+          onClick={() => setMysqlPage((p) => p + 1)}
+          className="inline-flex items-center gap-1 rounded-md border px-3 py-2 text-sm hover:bg-muted disabled:opacity-40"
+        >
+          Berikutnya
+          <ChevronRight className="size-4" />
+        </button>
+
+      </div>
+
+    </div>
+
+  </CardContent>
+
+</Card>
+
+
 
       {/* ================================== */}
       {/* FOOTER */}
