@@ -4,7 +4,7 @@ import { socket } from "@/lib/socket";
 
 const API_URL =
   import.meta.env.VITE_API_URL ??
-  "http://10.82.3.98:3000";
+  "http://localhost:3000";
 
 const PAGE_SIZE = 50;
 

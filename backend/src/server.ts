@@ -776,11 +776,11 @@ httpServer.listen(env.port, "0.0.0.0", () => {
   );
 
   console.log(
-    `[HTTP] Local access: http://10.82.3.98:${env.port}`
+    `[HTTP] Local access: http://localhost:${env.port}`
   );
 
   console.log(
-    `[HTTP] Network access: http://10.82.3.98:${env.port}`
+    `[HTTP] Network access: http://localhost:${env.port}`
   );
 });
 
