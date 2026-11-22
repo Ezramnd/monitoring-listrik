@@ -31,6 +31,10 @@ const pageInformation: Record<
     title: "PM2120 Power Meter",
     description: "Three-Phase Power Meter Monitoring",
   },
+  "/device-management": {
+    title: "Device Management",
+    description: "ESP32 Firmware OTA and Wireless File Upload",
+  },
 };
 
 export function AppHeader() {

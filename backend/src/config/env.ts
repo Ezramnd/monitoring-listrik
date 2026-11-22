@@ -78,5 +78,21 @@ export const env = {
 
   remoteSerialTokenSecret:
   process.env.REMOTE_SERIAL_TOKEN_SECRET ?? "",
+
+  // ==========================================
+  // DEVICE MANAGEMENT (LAN OTA)
+  // ==========================================
+
+  deviceManagementAdminKey:
+    process.env.DEVICE_MANAGEMENT_ADMIN_KEY ?? "",
+
+  deviceManagementDeviceToken:
+    process.env.DEVICE_MANAGEMENT_DEVICE_TOKEN ?? "",
+
+  deviceManagementBaseUrl:
+    (
+      process.env.DEVICE_MANAGEMENT_BASE_URL ??
+      "http://192.168.1.105:3000"
+    ).replace(/\/+$/, ""),
 };
 

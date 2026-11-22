@@ -29,6 +29,42 @@ import {
   notifyPM2120Telemetry,
 } from "../services/telegramService.js";
 
+
+// ==========================================================
+// DEVICE MANAGEMENT STATUS STORE
+// ==========================================================
+
+export interface DeviceManagementStatus {
+
+  deviceId: string;
+
+  jobId?: string;
+
+  kind?: string;
+
+  status: string;
+
+  progress?: number;
+
+  message?: string;
+
+  firmwareVersion?: string;
+
+  timestamp?: string | null;
+
+}
+
+const deviceManagementStatuses =
+  new Map<string, DeviceManagementStatus>();
+
+export function getDeviceManagementStatus(
+  deviceId: string
+) {
+
+  return deviceManagementStatuses.get(deviceId) ?? null;
+
+}
+
 // Only recent PM2120 measurements may update the realtime store/dashboard.
 // Older messages are still stored in MySQL as historical telemetry.
 const PM2120_LIVE_MAX_AGE_MS = 5_000;
@@ -122,6 +158,33 @@ export function startMqttClient(io: Server) {
 
           console.log(
             "[MQTT] Subscribed to ipsrs/esp32/+/status"
+          );
+
+        }
+
+      }
+    );
+
+    // ==========================================================
+    // DEVICE MANAGEMENT STATUS SUBSCRIPTION
+    // ==========================================================
+
+    client.subscribe(
+      "ipsrs/esp32/+/management/status",
+      { qos: 1 },
+      (error) => {
+
+        if (error) {
+
+          console.error(
+            "[MQTT] Device Management subscription failed:",
+            error.message
+          );
+
+        } else {
+
+          console.log(
+            "[MQTT] Subscribed to ipsrs/esp32/+/management/status"
           );
 
         }
@@ -281,6 +344,96 @@ export function startMqttClient(io: Server) {
       ).emit(
         "esp32:status",
         device
+      );
+
+      return;
+    }
+
+    // ==========================================================
+    // DEVICE MANAGEMENT STATUS HANDLER
+    // ==========================================================
+
+    const managementMatch = topic.match(
+      /^ipsrs\/esp32\/([^/]+)\/management\/status$/
+    );
+
+    if (managementMatch) {
+
+      const topicDeviceId = managementMatch[1];
+
+      if (
+        typeof rawData !== "object" ||
+        rawData === null ||
+        Array.isArray(rawData)
+      ) {
+        return;
+      }
+
+      const data = rawData as Record<string, unknown>;
+
+      if (
+        data.deviceId !== topicDeviceId ||
+        typeof data.status !== "string"
+      ) {
+
+        console.warn(
+          "[DEVICE MANAGEMENT] Invalid status:",
+          topic
+        );
+
+        return;
+      }
+
+      const status: DeviceManagementStatus = {
+
+        deviceId: topicDeviceId,
+
+        jobId:
+          typeof data.jobId === "string"
+            ? data.jobId
+            : undefined,
+
+        kind:
+          typeof data.kind === "string"
+            ? data.kind
+            : undefined,
+
+        status: data.status,
+
+        progress:
+          typeof data.progress === "number"
+            ? data.progress
+            : undefined,
+
+        message:
+          typeof data.message === "string"
+            ? data.message
+            : undefined,
+
+        firmwareVersion:
+          typeof data.firmwareVersion === "string"
+            ? data.firmwareVersion
+            : undefined,
+
+        timestamp:
+          typeof data.timestamp === "string"
+            ? data.timestamp
+            : null,
+
+      };
+
+      deviceManagementStatuses.set(
+        topicDeviceId,
+        status
+      );
+
+      io.emit(
+        "device-management:status",
+        status
+      );
+
+      console.log(
+        `[DEVICE MANAGEMENT] ${topicDeviceId} | ${status.status}`
       );
 
       return;

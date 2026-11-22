@@ -63,6 +63,20 @@ import {
   type PM2120Telemetry,
 } from "./schemas/pm2120.schema.js";
 
+import {
+  randomUUID,
+  randomBytes,
+  createHash,
+  timingSafeEqual,
+} from "node:crypto";
+
+import {
+  mkdir,
+  writeFile,
+} from "node:fs/promises";
+
+import path from "node:path";
+
 const app = express();
 
 app.use(
@@ -82,102 +96,6 @@ app.get("/api/health", (_req, res) => {
   });
 
 });
-
-// ==========================================================
-// REMOTE SERIAL ACCESS
-// ==========================================================
-app.post(
-  "/api/remote-serial/access",
-  (req, res) => {
-
-    if (
-      !env.remoteSerialAccessKey ||
-      env.remoteSerialTokenSecret.length < 32
-    ) {
-
-      res.status(503).json({
-        message: "Remote Serial authentication is not configured",
-      });
-
-      return;
-    }
-
-    const ip = req.ip ?? "unknown";
-
-    const now = Date.now();
-
-    let attempt = remoteSerialAttempts.get(ip);
-
-    if (
-      !attempt ||
-      now > attempt.resetAt
-    ) {
-
-      attempt = {
-        count: 0,
-        resetAt: now + 15 * 60 * 1000,
-      };
-
-    }
-
-    if (attempt.count >= 5) {
-
-      res.status(429).json({
-        message: "Too many failed attempts",
-      });
-
-      return;
-    }
-
-    const passcode =
-      typeof req.body?.passcode === "string"
-        ? req.body.passcode
-        : "";
-
-    if (!verifyRemoteSerialPasscode(passcode)) {
-
-      attempt.count++;
-
-      remoteSerialAttempts.set(
-        ip,
-        attempt
-      );
-
-      res.status(401).json({
-        message: "Invalid access password",
-      });
-
-      return;
-    }
-
-    remoteSerialAttempts.delete(ip);
-
-    try {
-
-      const token = createRemoteSerialToken();
-
-      res.status(200).json({
-        token,
-        expiresInSeconds: 28800,
-      });
-
-    } catch (error) {
-
-      console.error(
-        "[REMOTE SERIAL] Authentication error:",
-        error
-      );
-
-      res.status(500).json({
-        message: "Failed to generate access token",
-      });
-
-    }
-
-  }
-);
-
-
 
 // ==========================================================
 // REMOTE SERIAL ACCESS
@@ -403,6 +321,876 @@ const httpServer = createServer(app);
 const io = createSocketServer(httpServer);
 
 const mqttClient = startMqttClient(io);
+
+
+/* ==========================================================
+   DEVICE MANAGEMENT - LAN OTA AND FILE UPLOAD
+   ========================================================== */
+
+type DeviceManagementKind = "firmware" | "file";
+
+interface DeviceArtifact {
+  artifactId: string;
+  deviceId: string;
+  kind: DeviceManagementKind;
+  filename: string;
+  filePath: string;
+  sha256: string;
+  size: number;
+}
+
+interface DeviceManagementCommand {
+  jobId: string;
+  deviceId: string;
+  kind: DeviceManagementKind;
+  downloadUrl: string;
+  sha256: string;
+  filename: string;
+  size: number;
+  version: string;
+  overwrite: boolean;
+}
+
+interface DeviceManagementJob {
+  jobId: string;
+  deviceId: string;
+  kind: DeviceManagementKind;
+  status: string;
+  progress: number;
+  message: string;
+  firmwareVersion?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface DeviceDownloadToken {
+  deviceId: string;
+  artifactId: string;
+  expiresAt: number;
+  uses: number;
+}
+
+const deviceArtifacts =
+  new Map<string, DeviceArtifact>();
+
+const deviceDownloadTokens =
+  new Map<string, DeviceDownloadToken>();
+
+const deviceJobs =
+  new Map<string, DeviceManagementJob>();
+
+const pendingDeviceCommands =
+  new Map<string, DeviceManagementCommand>();
+
+const artifactDirectory = path.resolve(
+  process.cwd(),
+  "uploads",
+  "device-artifacts"
+);
+
+
+// ==========================================================
+// AUTHENTICATION HELPERS
+// ==========================================================
+
+function safeSecretCompare(
+  supplied: string,
+  expected: string
+): boolean {
+
+  if (!supplied || !expected) {
+    return false;
+  }
+
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(expected);
+
+  return (
+    a.length === b.length &&
+    timingSafeEqual(a, b)
+  );
+}
+
+
+function validDeviceId(deviceId: string): boolean {
+
+  return /^[A-Za-z0-9_-]{1,64}$/.test(deviceId);
+
+}
+
+
+function isAdminAuthorized(
+  req: express.Request
+): boolean {
+
+  return safeSecretCompare(
+    req.header("X-Device-Management-Key") ?? "",
+    env.deviceManagementAdminKey
+  );
+
+}
+
+
+function isDeviceAuthorized(
+  req: express.Request
+): boolean {
+
+  return safeSecretCompare(
+    req.header("X-Device-Token") ?? "",
+    env.deviceManagementDeviceToken
+  );
+
+}
+
+
+// ==========================================================
+// 1. UPLOAD ARTIFACT FROM WEBSITE
+// ==========================================================
+
+app.post(
+  "/api/device-management/:deviceId/artifacts",
+
+  express.raw({
+    type: "application/octet-stream",
+    limit: "10mb",
+  }),
+
+  async (req, res) => {
+
+    try {
+
+      if (!isAdminAuthorized(req)) {
+
+        res.status(401).json({
+          message: "Unauthorized administrator",
+        });
+
+        return;
+      }
+
+      const deviceId = String(req.params.deviceId);
+
+      if (!validDeviceId(deviceId)) {
+
+        res.status(400).json({
+          message: "Invalid device ID",
+        });
+
+        return;
+      }
+
+      const kind = String(req.query.kind ?? "");
+
+      if (
+        kind !== "firmware" &&
+        kind !== "file"
+      ) {
+
+        res.status(400).json({
+          message: "Kind must be firmware or file",
+        });
+
+        return;
+      }
+
+      const encodedFilename = String(
+        req.header("X-File-Name") ?? ""
+      );
+
+      let filename: string;
+
+      try {
+
+        filename = decodeURIComponent(
+          encodedFilename
+        );
+
+      } catch {
+
+        res.status(400).json({
+          message: "Invalid filename encoding",
+        });
+
+        return;
+      }
+
+      if (
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(
+          filename
+        )
+      ) {
+
+        res.status(400).json({
+          message: "Invalid filename",
+        });
+
+        return;
+      }
+
+      const extension = path.extname(
+        filename
+      ).toLowerCase();
+
+      if (
+        kind === "firmware" &&
+        extension !== ".bin"
+      ) {
+
+        res.status(400).json({
+          message: "Firmware must be a .bin file",
+        });
+
+        return;
+      }
+
+      const allowedFileExtensions = [
+        ".json",
+        ".csv",
+        ".txt",
+        ".cfg",
+        ".ini",
+        ".dat",
+      ];
+
+      if (
+        kind === "file" &&
+        !allowedFileExtensions.includes(extension)
+      ) {
+
+        res.status(400).json({
+          message: "File extension is not allowed",
+        });
+
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body)) {
+
+        res.status(400).json({
+          message: "Invalid binary upload",
+        });
+
+        return;
+      }
+
+      const buffer = req.body as Buffer;
+
+      if (buffer.length === 0) {
+
+        res.status(400).json({
+          message: "Empty file",
+        });
+
+        return;
+      }
+
+      // 1.8 MB limit for current OTA partition plan.
+      const maxSize =
+        kind === "firmware"
+          ? 1_800_000
+          : 10_000_000;
+
+      if (buffer.length > maxSize) {
+
+        res.status(413).json({
+          message: "File exceeds allowed size",
+          maximumBytes: maxSize,
+          actualBytes: buffer.length,
+        });
+
+        return;
+      }
+
+      const artifactId = randomUUID();
+
+      const sha256 = createHash("sha256")
+        .update(buffer)
+        .digest("hex");
+
+      const deviceDirectory = path.join(
+        artifactDirectory,
+        deviceId
+      );
+
+      await mkdir(
+        deviceDirectory,
+        { recursive: true }
+      );
+
+      const filePath = path.join(
+        deviceDirectory,
+        `${artifactId}${extension}`
+      );
+
+      await writeFile(
+        filePath,
+        buffer,
+        { flag: "wx" }
+      );
+
+      const artifact: DeviceArtifact = {
+
+        artifactId,
+        deviceId,
+        kind,
+        filename,
+        filePath,
+        sha256,
+        size: buffer.length,
+
+      };
+
+      deviceArtifacts.set(
+        artifactId,
+        artifact
+      );
+
+      res.status(201).json({
+
+        status: "UPLOADED",
+        artifactId,
+        deviceId,
+        kind,
+        filename,
+        size: buffer.length,
+        sha256,
+
+      });
+
+      console.log(
+        `[DEVICE MANAGEMENT] ARTIFACT UPLOADED: ${deviceId} | ${kind} | ${filename}`
+      );
+
+    } catch (error) {
+
+      console.error(
+        "[DEVICE MANAGEMENT] Artifact upload error:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Artifact upload failed",
+      });
+
+    }
+
+  }
+);
+
+
+// ==========================================================
+// 2. CREATE UPDATE JOB
+// ==========================================================
+
+app.post(
+  "/api/device-management/:deviceId/jobs",
+
+  async (req, res) => {
+
+    try {
+
+      if (!isAdminAuthorized(req)) {
+
+        res.status(401).json({
+          message: "Unauthorized administrator",
+        });
+
+        return;
+      }
+
+      const deviceId = String(req.params.deviceId);
+
+      if (!validDeviceId(deviceId)) {
+
+        res.status(400).json({
+          message: "Invalid device ID",
+        });
+
+        return;
+      }
+
+      if (!env.deviceManagementDeviceToken) {
+
+        res.status(503).json({
+          message: "Device token is not configured",
+        });
+
+        return;
+      }
+
+      if (
+        !env.deviceManagementBaseUrl.startsWith("http://")
+      ) {
+
+        res.status(503).json({
+          message: "LAN HTTP base URL is not configured",
+        });
+
+        return;
+      }
+
+      const artifactId =
+        typeof req.body?.artifactId === "string"
+          ? req.body.artifactId
+          : "";
+
+      const artifact = deviceArtifacts.get(
+        artifactId
+      );
+
+      if (
+        !artifact ||
+        artifact.deviceId !== deviceId
+      ) {
+
+        res.status(404).json({
+          message: "Artifact not found for this device",
+        });
+
+        return;
+      }
+
+      const version =
+        typeof req.body?.version === "string"
+          ? req.body.version
+          : "";
+
+      const overwrite =
+        req.body?.overwrite === true;
+
+      if (
+        artifact.kind === "firmware" &&
+        !/^[A-Za-z0-9._+-]{1,31}$/.test(version)
+      ) {
+
+        res.status(400).json({
+          message: "Valid firmware version is required",
+        });
+
+        return;
+      }
+
+      const activeJob = Array.from(
+        deviceJobs.values()
+      ).find(job =>
+        job.deviceId === deviceId &&
+        !["success", "failed"].includes(job.status)
+      );
+
+      if (activeJob) {
+
+        res.status(409).json({
+          message: "This device already has an active job",
+          jobId: activeJob.jobId,
+        });
+
+        return;
+      }
+
+      const jobId = randomUUID();
+
+      const downloadToken = randomBytes(32)
+        .toString("hex");
+
+      deviceDownloadTokens.set(
+        downloadToken,
+        {
+          deviceId,
+          artifactId,
+          expiresAt: Date.now() + 10 * 60 * 1000,
+          uses: 0,
+        }
+      );
+
+      const downloadUrl =
+        `${env.deviceManagementBaseUrl}` +
+        `/api/device-management/${encodeURIComponent(deviceId)}` +
+        `/artifacts/${artifactId}/download` +
+        `?token=${downloadToken}`;
+
+      const command: DeviceManagementCommand = {
+
+        jobId,
+        deviceId,
+        kind: artifact.kind,
+        downloadUrl,
+        sha256: artifact.sha256,
+        filename: artifact.filename,
+        size: artifact.size,
+        version,
+        overwrite,
+
+      };
+
+      const job: DeviceManagementJob = {
+
+        jobId,
+        deviceId,
+        kind: artifact.kind,
+        status: "queued",
+        progress: 0,
+        message: "Waiting for ESP32",
+        createdAt: getCurrentWIBTimestamp(),
+        updatedAt: getCurrentWIBTimestamp(),
+
+      };
+
+      deviceJobs.set(jobId, job);
+
+      pendingDeviceCommands.set(
+        deviceId,
+        command
+      );
+
+      io.emit(
+        "device-management:status",
+        job
+      );
+
+      res.status(202).json({
+
+        status: "QUEUED",
+        jobId,
+        deviceId,
+        kind: artifact.kind,
+        message: "Waiting for ESP32 to receive the job",
+
+      });
+
+      console.log(
+        `[DEVICE MANAGEMENT] JOB CREATED: ${deviceId} | ${jobId}`
+      );
+
+    } catch (error) {
+
+      console.error(
+        "[DEVICE MANAGEMENT] Job creation error:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Failed to create device job",
+      });
+
+    }
+
+  }
+);
+
+
+// ==========================================================
+// 3. ESP32 POLLS FOR PENDING COMMAND
+// ==========================================================
+
+app.get(
+  "/api/device-management/:deviceId/command",
+
+  (req, res) => {
+
+    if (!env.deviceManagementDeviceToken) {
+
+      res.status(503).json({
+        message: "Device token is not configured",
+      });
+
+      return;
+    }
+
+    if (!isDeviceAuthorized(req)) {
+
+      res.status(401).json({
+        message: "Unauthorized device",
+      });
+
+      return;
+    }
+
+    const deviceId = String(req.params.deviceId);
+
+    if (!validDeviceId(deviceId)) {
+
+      res.status(400).json({
+        message: "Invalid device ID",
+      });
+
+      return;
+    }
+
+    const command = pendingDeviceCommands.get(
+      deviceId
+    );
+
+    if (!command) {
+
+      res.status(204).end();
+
+      return;
+    }
+
+    res.json(command);
+
+  }
+);
+
+
+// ==========================================================
+// 4. DOWNLOAD ARTIFACT TO ESP32
+// ==========================================================
+
+app.get(
+  "/api/device-management/:deviceId/artifacts/:artifactId/download",
+
+  (req, res) => {
+
+    const deviceId = String(req.params.deviceId);
+    const artifactId = String(req.params.artifactId);
+
+    const token = String(req.query.token ?? "");
+
+    const tokenData = deviceDownloadTokens.get(
+      token
+    );
+
+    if (
+      !tokenData ||
+      tokenData.deviceId !== deviceId ||
+      tokenData.artifactId !== artifactId ||
+      tokenData.expiresAt < Date.now() ||
+      tokenData.uses >= 3
+    ) {
+
+      res.status(403).json({
+        message: "Invalid or expired download token",
+      });
+
+      return;
+    }
+
+    const artifact = deviceArtifacts.get(
+      artifactId
+    );
+
+    if (
+      !artifact ||
+      artifact.deviceId !== deviceId
+    ) {
+
+      res.status(404).json({
+        message: "Artifact not found",
+      });
+
+      return;
+    }
+
+    tokenData.uses++;
+
+    res.setHeader(
+      "Cache-Control",
+      "no-store"
+    );
+
+    res.download(
+      artifact.filePath,
+      artifact.filename,
+      (error) => {
+
+        if (error && !res.headersSent) {
+
+          res.status(500).json({
+            message: "Artifact download failed",
+          });
+
+        }
+
+      }
+    );
+
+  }
+);
+
+
+// ==========================================================
+// 5. RECEIVE ESP32 UPDATE STATUS
+// ==========================================================
+
+app.post(
+  "/api/device-management/:deviceId/jobs/:jobId/status",
+
+  (req, res) => {
+
+    if (!env.deviceManagementDeviceToken) {
+
+      res.status(503).json({
+        message: "Device token is not configured",
+      });
+
+      return;
+    }
+
+    if (!isDeviceAuthorized(req)) {
+
+      res.status(401).json({
+        message: "Unauthorized device",
+      });
+
+      return;
+    }
+
+    const deviceId = String(req.params.deviceId);
+    const jobId = String(req.params.jobId);
+
+    const job = deviceJobs.get(jobId);
+
+    if (
+      !job ||
+      job.deviceId !== deviceId
+    ) {
+
+      res.status(404).json({
+        message: "Job not found",
+      });
+
+      return;
+    }
+
+    const allowedStatuses = [
+      "accepted",
+      "downloading",
+      "verifying",
+      "writing",
+      "rebooting",
+      "success",
+      "failed",
+    ];
+
+    const status = String(
+      req.body?.status ?? ""
+    );
+
+    if (!allowedStatuses.includes(status)) {
+
+      res.status(400).json({
+        message: "Invalid job status",
+      });
+
+      return;
+    }
+
+    const rawProgress = Number(
+      req.body?.progress ?? job.progress
+    );
+
+    const progress = Number.isFinite(rawProgress)
+      ? Math.min(Math.max(rawProgress, 0), 100)
+      : job.progress;
+
+    const message =
+      typeof req.body?.message === "string"
+        ? req.body.message.slice(0, 200)
+        : "";
+
+    const updatedJob: DeviceManagementJob = {
+
+      ...job,
+
+      status,
+
+      progress,
+
+      message,
+
+      updatedAt: getCurrentWIBTimestamp(),
+
+      firmwareVersion:
+        typeof req.body?.firmwareVersion === "string"
+          ? req.body.firmwareVersion
+          : job.firmwareVersion,
+
+    };
+
+    deviceJobs.set(
+      jobId,
+      updatedJob
+    );
+
+    // Once ESP32 accepts the command,
+    // stop returning it on subsequent polls.
+    if (
+      status === "accepted" ||
+      status === "failed" ||
+      status === "success"
+    ) {
+
+      const pending =
+        pendingDeviceCommands.get(deviceId);
+
+      if (pending?.jobId === jobId) {
+
+        pendingDeviceCommands.delete(deviceId);
+
+      }
+
+    }
+
+    io.emit(
+      "device-management:status",
+      updatedJob
+    );
+
+    res.json({
+
+      status: "STATUS_RECEIVED",
+      jobId,
+      deviceStatus: status,
+
+    });
+
+  }
+);
+
+
+// ==========================================================
+// 6. GET LATEST DEVICE MANAGEMENT STATUS
+// ==========================================================
+
+app.get(
+  "/api/device-management/:deviceId/status",
+
+  (req, res) => {
+
+    if (!isAdminAuthorized(req)) {
+
+      res.status(401).json({
+        message: "Unauthorized administrator",
+      });
+
+      return;
+    }
+
+    const deviceId = String(req.params.deviceId);
+
+    const jobs = Array.from(
+      deviceJobs.values()
+    ).filter(job =>
+      job.deviceId === deviceId
+    );
+
+    const latestJob =
+      jobs.length > 0
+        ? jobs[jobs.length - 1]
+        : null;
+
+    res.json({
+
+      deviceId,
+
+      status: latestJob,
+
+    });
+
+  }
+);
+
 
 // ==========================================
 // PM2120 STORAGE BULK UPLOAD
@@ -780,7 +1568,7 @@ httpServer.listen(env.port, "0.0.0.0", () => {
   );
 
   console.log(
-    `[HTTP] Network access: http://localhost:${env.port}`
+    `[HTTP] Network access: ${env.deviceManagementBaseUrl}`
   );
 });
 

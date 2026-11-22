@@ -7,6 +7,7 @@ import {
   Settings,
   Zap,
   Terminal,
+  Cpu,
 } from "lucide-react";
 
 import { NavLink, useLocation, } from "react-router-dom";
@@ -55,6 +56,14 @@ const diagnosticsNavigation = [
     title: "Remote Serial Monitor",
     icon: Terminal,
     url: "/remote-serial",
+  },
+];
+
+const managementNavigation = [
+  {
+    title: "Device Management",
+    icon: Cpu,
+    url: "/device-management",
   },
 ];
 
@@ -192,11 +201,51 @@ export function AppSidebar() {
 
         </SidebarGroup>
 
-        {/* FUTURE FEATURES */}
-        <SidebarGroup>
-          <SidebarGroupLabel>
-            Management
-          </SidebarGroupLabel>
+        {/* DEVICE MANAGEMENT */}
+
+      <SidebarGroup>
+
+        <SidebarGroupLabel>
+          Device Management
+        </SidebarGroupLabel>
+
+        <SidebarGroupContent>
+
+          <SidebarMenu>
+
+            {managementNavigation.map((item) => (
+
+              <SidebarMenuItem key={item.title}>
+
+                <SidebarMenuButton
+                  render={<NavLink to={item.url} />}
+                  tooltip={item.title}
+                  isActive={location.pathname === item.url}
+                >
+
+                  <item.icon className="size-4" />
+
+                  <span>{item.title}</span>
+
+                </SidebarMenuButton>
+
+              </SidebarMenuItem>
+
+            ))}
+
+          </SidebarMenu>
+
+        </SidebarGroupContent>
+
+      </SidebarGroup>
+
+      {/* FUTURE FEATURES */}
+
+      <SidebarGroup>
+
+        <SidebarGroupLabel>
+          Coming Soon
+        </SidebarGroupLabel>
 
           <SidebarGroupContent>
             <SidebarMenu>

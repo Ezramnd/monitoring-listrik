@@ -12,6 +12,7 @@ import SinglePhasePage from "@/pages/SinglePhasePage";
 import PM2120Page from "@/pages/PM2120Page";
 
 import RemoteSerialPage from "@/pages/RemoteSerialPage";
+import DeviceManagementPage from "@/pages/DeviceManagementPage";
 
 function App() {
   return (
@@ -44,6 +45,10 @@ function App() {
           <Route
             path="/remote-serial"
             element={<RemoteSerialPage />}
+          />
+          <Route
+            path="/device-management"
+            element={<DeviceManagementPage />}
           />
           <Route
             path="*"
