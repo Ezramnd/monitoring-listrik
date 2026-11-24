@@ -19,35 +19,35 @@ export interface PM2120HistoryRow {
 
   electrical: {
     voltage: {
-      l1n: number;
-      l2n: number;
-      l3n: number;
-      l12: number;
-      l23: number;
-      l31: number;
+      l1n: number | null;
+      l2n: number | null;
+      l3n: number | null;
+      l12: number | null;
+      l23: number | null;
+      l31: number | null;
     };
 
     current: {
-      l1: number;
-      l2: number;
-      l3: number;
-      neutral: number;
+      l1: number | null;
+      l2: number | null;
+      l3: number | null;
+      neutral: number | null;
     };
 
     activePower: {
-      l1: number;
-      l2: number;
-      l3: number;
-      total: number;
+      l1: number | null;
+      l2: number | null;
+      l3: number | null;
+      total: number | null;
     };
 
-    activeEnergyTotal: number;
+    activeEnergyTotal: number | null;
 
     truePowerFactor: {
-      l1: number;
-      l2: number;
-      l3: number;
-      total: number;
+      l1: number | null;
+      l2: number | null;
+      l3: number | null;
+      total: number | null;
     };
   };
 }

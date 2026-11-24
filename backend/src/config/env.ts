@@ -92,7 +92,7 @@ export const env = {
   deviceManagementBaseUrl:
     (
       process.env.DEVICE_MANAGEMENT_BASE_URL ??
-      "http://192.168.1.105:3000"
+      "http://10.82.3.98:3000"
     ).replace(/\/+$/, ""),
 };
 

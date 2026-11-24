@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+
+import * as XLSX from "xlsx-js-style";
 
 import {
   Activity,
@@ -7,6 +9,7 @@ import {
   RadioTower,
   RefreshCw,
   Zap,
+  FileSpreadsheet,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +53,263 @@ import {
 // ==========================================
 
 const DEVICE_ID = "PM2120-001";
+
+// ==========================================
+// PLN TARIFF CONFIGURATION
+// ==========================================
+
+const PLN_TARIFF_RAW =
+  import.meta.env.VITE_PLN_TARIFF_PER_KWH;
+
+const PLN_TARIFF_PER_KWH =
+  Number(PLN_TARIFF_RAW);
+
+const IS_VALID_PLN_TARIFF =
+  PLN_TARIFF_RAW !== undefined &&
+  PLN_TARIFF_RAW.trim() !== "" &&
+  Number.isFinite(PLN_TARIFF_PER_KWH) &&
+  PLN_TARIFF_PER_KWH >= 0;
+
+
+// ==========================================================
+// PM2120 EXPORT CONFIGURATION
+// ==========================================================
+
+const API_URL =
+  import.meta.env.VITE_API_URL ??
+  "http://localhost:3000";
+
+type PM2120ExportField =
+  | "voltage.l1n"
+  | "voltage.l2n"
+  | "voltage.l3n"
+  | "voltage.l12"
+  | "voltage.l23"
+  | "voltage.l31"
+  | "current.l1"
+  | "current.l2"
+  | "current.l3"
+  | "current.neutral"
+  | "activePower.l1"
+  | "activePower.l2"
+  | "activePower.l3"
+  | "activePower.total"
+  | "activeEnergyTotal"
+  | "truePowerFactor.l1"
+  | "truePowerFactor.l2"
+  | "truePowerFactor.l3"
+  | "truePowerFactor.total";
+
+interface ExportFieldDefinition {
+  key: PM2120ExportField;
+  label: string;
+  unit: string;
+}
+
+const EXPORT_FIELD_GROUPS: {
+  title: string;
+  fields: ExportFieldDefinition[];
+}[] = [
+
+  {
+    title: "Voltage",
+    fields: [
+      { key: "voltage.l1n", label: "V L1-N", unit: "V" },
+      { key: "voltage.l2n", label: "V L2-N", unit: "V" },
+      { key: "voltage.l3n", label: "V L3-N", unit: "V" },
+      { key: "voltage.l12", label: "V L1-L2", unit: "V" },
+      { key: "voltage.l23", label: "V L2-L3", unit: "V" },
+      { key: "voltage.l31", label: "V L3-L1", unit: "V" },
+    ],
+  },
+
+  {
+    title: "Current",
+    fields: [
+      { key: "current.l1", label: "I L1", unit: "A" },
+      { key: "current.l2", label: "I L2", unit: "A" },
+      { key: "current.l3", label: "I L3", unit: "A" },
+      { key: "current.neutral", label: "I Neutral", unit: "A" },
+    ],
+  },
+
+  {
+    title: "Active Power",
+    fields: [
+      { key: "activePower.l1", label: "P L1", unit: "W" },
+      { key: "activePower.l2", label: "P L2", unit: "W" },
+      { key: "activePower.l3", label: "P L3", unit: "W" },
+      { key: "activePower.total", label: "P Total", unit: "W" },
+    ],
+  },
+
+  {
+    title: "Energy",
+    fields: [
+      {
+        key: "activeEnergyTotal",
+        label: "Active Energy Total",
+        unit: "kWh",
+      },
+    ],
+  },
+
+  {
+    title: "True Power Factor",
+    fields: [
+      { key: "truePowerFactor.l1", label: "PF L1", unit: "PF" },
+      { key: "truePowerFactor.l2", label: "PF L2", unit: "PF" },
+      { key: "truePowerFactor.l3", label: "PF L3", unit: "PF" },
+      { key: "truePowerFactor.total", label: "PF Total", unit: "PF" },
+    ],
+  },
+
+];
+
+// Default selection sesuai contoh yang Anda berikan.
+const DEFAULT_EXPORT_FIELDS: PM2120ExportField[] = [
+  "current.l1",
+  "current.l2",
+  "current.l3",
+  "current.neutral",
+
+  "activePower.l1",
+  "activePower.l2",
+  "activePower.l3",
+  "activePower.total",
+
+  "activeEnergyTotal",
+];
+
+
+// ==========================================================
+// EXPORT API RESPONSE
+// ==========================================================
+
+interface PM2120ExportApiRow {
+  id: number;
+  timestamp: string;
+  values: Partial<
+    Record<PM2120ExportField, number | null>
+  >;
+}
+
+interface PM2120ExportApiResponse {
+  deviceId: string;
+  from: string;
+  to: string;
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  count: number;
+  baselineEnergyKwh: number | null;
+  data: PM2120ExportApiRow[];
+}
+
+
+// ==========================================================
+// WIB DATETIME HELPERS
+// ==========================================================
+
+function normalizeWibDateTime(
+  value: string
+): string {
+
+  return value.length === 16
+    ? `${value}:00`
+    : value;
+
+}
+
+function formatExportTimestamp(
+  value: string
+): string {
+
+  return value
+    .replace("T", " ")
+    .replace(/\+07:00$/, "");
+
+}
+
+
+// ==========================================================
+// FORMAT LONG WIB DATETIME FOR EXCEL TITLE
+// ==========================================================
+
+function formatWibLongDateTime(
+  value: string
+): string {
+
+  const normalized = value.replace("T", " ");
+
+  const [datePart, timePart = "00:00:00"] =
+    normalized.split(" ");
+
+  const [year, month, day] =
+    datePart.split("-");
+
+  const monthNames = [
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+  ];
+
+  return (
+    `${Number(day)} ` +
+    `${monthNames[Number(month) - 1]} ` +
+    `${year} ${timePart}`
+  );
+
+}
+
+
+// ==========================================================
+// CURRENT DATETIME IN WIB
+// ==========================================================
+
+function getCurrentWibTimestamp(): string {
+
+  const parts = new Intl.DateTimeFormat("en-GB", {
+
+    timeZone: "Asia/Jakarta",
+
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+
+    hourCycle: "h23",
+
+  }).formatToParts(new Date());
+
+  const getPart = (type: string) =>
+    parts.find(part => part.type === type)?.value ?? "";
+
+  return (
+    `${getPart("day")}-` +
+    `${getPart("month")}-` +
+    `${getPart("year")} ` +
+    `${getPart("hour")}:` +
+    `${getPart("minute")}:` +
+    `${getPart("second")}`
+  );
+
+}
+
+
 
 // ==========================================
 // FORMAT NUMBER - NULL SAFE
@@ -105,6 +365,30 @@ function formatValue(
   }
 
   return value.toFixed(decimals);
+}
+
+// ==========================================
+// FORMAT RUPIAH
+// ==========================================
+
+function formatRupiah(
+  value: number | null | undefined
+): string {
+
+  if (
+    value === null ||
+    value === undefined ||
+    !Number.isFinite(value)
+  ) {
+    return "—";
+  }
+
+  return new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: "IDR",
+    maximumFractionDigits: 0,
+  }).format(value);
+
 }
 
 // ==========================================
@@ -233,6 +517,960 @@ export default function PM2120Page() {
   } = usePM2120History(DEVICE_ID);
 
   const electrical = data?.telemetry.electrical;
+
+
+// ==========================================================
+// EXPORT STATE
+// ==========================================================
+
+const [exportOpen, setExportOpen] = useState(false);
+
+const [exportFrom, setExportFrom] = useState("");
+
+const [exportTo, setExportTo] = useState("");
+
+const [selectedExportFields, setSelectedExportFields] =
+  useState<PM2120ExportField[]>(
+    DEFAULT_EXPORT_FIELDS
+  );
+
+const [exportTariff, setExportTariff] = useState(
+  IS_VALID_PLN_TARIFF
+    ? String(PLN_TARIFF_PER_KWH)
+    : ""
+);
+
+const [exporting, setExporting] = useState(false);
+
+const [exportProgress, setExportProgress] =
+  useState("");
+
+const [exportError, setExportError] =
+  useState<string | null>(null);
+
+const hasEnergySelected =
+  selectedExportFields.includes("activeEnergyTotal");
+
+
+// ==========================================================
+// TOGGLE EXPORT FIELD
+// ==========================================================
+
+function toggleExportField(
+  field: PM2120ExportField
+) {
+
+  setSelectedExportFields((previous) => {
+
+    if (previous.includes(field)) {
+
+      return previous.filter(
+        item => item !== field
+      );
+
+    }
+
+    return [...previous, field];
+
+  });
+
+}
+
+
+// ==========================================================
+// EXPORT PM2120 TO XLSX
+// ==========================================================
+
+async function handleExportXlsx() {
+
+  setExportError(null);
+  setExportProgress("");
+
+  // ======================================
+  // 1. VALIDATE INPUT
+  // ======================================
+
+  if (!exportFrom || !exportTo) {
+
+    setExportError(
+      "Tanggal dan waktu awal serta akhir wajib diisi."
+    );
+
+    return;
+
+  }
+
+  if (selectedExportFields.length === 0) {
+
+    setExportError(
+      "Pilih minimal satu parameter untuk diekspor."
+    );
+
+    return;
+
+  }
+
+  const fromWib = normalizeWibDateTime(exportFrom);
+  const toWib = normalizeWibDateTime(exportTo);
+
+  if (fromWib > toWib) {
+
+    setExportError(
+      "Waktu mulai tidak boleh melebihi waktu selesai."
+    );
+
+    return;
+
+  }
+
+  const tariff = Number(exportTariff);
+
+  if (
+    hasEnergySelected &&
+    (
+      !exportTariff.trim() ||
+      !Number.isFinite(tariff) ||
+      tariff < 0
+    )
+  ) {
+
+    setExportError(
+      "Tarif PLN harus berupa angka yang valid."
+    );
+
+    return;
+
+  }
+
+  // Susun parameter sesuai urutan kelompok.
+  const selectedDefinitions =
+    EXPORT_FIELD_GROUPS.flatMap(
+      group => group.fields
+    ).filter(
+      field => selectedExportFields.includes(field.key)
+    );
+
+  setExporting(true);
+
+  try {
+
+    // ======================================
+    // 2. FETCH ALL MYSQL RECORDS
+    // ======================================
+
+    const allRecords: PM2120ExportApiRow[] = [];
+
+    const pageSize = 5000;
+
+    let totalPages = 1;
+    let totalRecords = 0;
+
+    let baselineEnergyKwh: number | null = null;
+
+    for (
+      let page = 1;
+      page <= totalPages;
+      page++
+    ) {
+
+      const params = new URLSearchParams({
+
+        from: fromWib,
+        to: toWib,
+
+        fields: selectedDefinitions
+          .map(field => field.key)
+          .join(","),
+
+        page: String(page),
+
+        pageSize: String(pageSize),
+
+      });
+
+      const response = await fetch(
+
+        `${API_URL}/api/pm2120/${encodeURIComponent(DEVICE_ID)}/export?${params}`,
+
+        {
+          method: "GET",
+          cache: "no-store",
+        }
+
+      );
+
+      if (!response.ok) {
+
+        const errorBody = await response
+          .json()
+          .catch(() => ({}));
+
+        throw new Error(
+          errorBody.message ??
+          `HTTP ${response.status}`
+        );
+
+      }
+
+      const result: PM2120ExportApiResponse =
+        await response.json();
+
+      if (page === 1) {
+
+        totalRecords = result.total;
+
+        totalPages = result.totalPages;
+
+        baselineEnergyKwh =
+          result.baselineEnergyKwh;
+
+      }
+
+      allRecords.push(...result.data);
+
+      setExportProgress(
+        `Mengambil data MySQL: ${allRecords.length.toLocaleString("id-ID")} / ${totalRecords.toLocaleString("id-ID")} records`
+      );
+
+    }
+
+    if (allRecords.length === 0) {
+
+      throw new Error(
+        "Tidak ada data pada rentang waktu yang dipilih."
+      );
+
+    }
+
+    if (allRecords.length !== totalRecords) {
+
+      throw new Error(
+        "Jumlah data yang diterima tidak sesuai dengan jumlah record MySQL."
+      );
+
+    }
+
+    
+    // ======================================
+    // 3. PREPARE EXCEL HEADERS
+    // ======================================
+
+    const hasEnergy =
+      selectedExportFields.includes("activeEnergyTotal");
+
+    const headers = [
+
+      "Timestamp (WIB)",
+
+      ...selectedDefinitions.map(
+        field => `${field.label} (${field.unit})`
+      ),
+
+    ];
+
+    if (hasEnergy) {
+
+      headers.push(
+        "Energy Delta (kWh)",
+        "Biaya Interval (Rp)"
+      );
+
+    }
+
+    const dataRows: (string | number | null)[][] = [
+      headers,
+    ];
+
+
+    // ======================================
+    // 4. ENERGY COST CALCULATION
+    // ======================================
+
+    let previousEnergy = baselineEnergyKwh;
+
+    let totalEnergyKwh = 0;
+
+    let totalEnergyCost = 0;
+
+    let calculatedIntervals = 0;
+
+    let missingBaselineIntervals = 0;
+
+    let meterResetIntervals = 0;
+
+
+    // ======================================
+    // 5. BUILD DATA ROWS
+    // ======================================
+
+    for (const record of allRecords) {
+
+      const row: (string | number | null)[] = [
+
+        formatExportTimestamp(record.timestamp),
+
+        ...selectedDefinitions.map(
+          field => record.values[field.key] ?? null
+        ),
+
+      ];
+
+      if (hasEnergy) {
+
+        const currentEnergy =
+          record.values.activeEnergyTotal ?? null;
+
+        let energyDelta: number | null = null;
+
+        let intervalCost: number | null = null;
+
+        if (
+          typeof currentEnergy === "number" &&
+          Number.isFinite(currentEnergy)
+        ) {
+
+          if (previousEnergy === null) {
+
+            missingBaselineIntervals++;
+
+          } else if (
+            currentEnergy >= previousEnergy
+          ) {
+
+            energyDelta =
+              currentEnergy - previousEnergy;
+
+            intervalCost =
+              energyDelta * tariff;
+
+            totalEnergyKwh += energyDelta;
+
+            totalEnergyCost += intervalCost;
+
+            calculatedIntervals++;
+
+          } else {
+
+            meterResetIntervals++;
+
+          }
+
+          previousEnergy = currentEnergy;
+
+        }
+
+        row.push(
+          energyDelta,
+          intervalCost
+        );
+
+      }
+
+      dataRows.push(row);
+
+    }
+
+
+    // ======================================
+    // 6. CREATE DATA WORKSHEET
+    // ======================================
+
+    setExportProgress(
+      "Membuat format Data Pengukuran..."
+    );
+
+    const reportTitle =
+      `Detail Monitoring PM2120 ` +
+      `${formatWibLongDateTime(fromWib)} s/d ` +
+      `${formatWibLongDateTime(toWib)}`;
+
+    const reportSubtitle =
+      `Data diambil pada : ${getCurrentWibTimestamp()}`;
+
+    // Baris pertama dan kedua merupakan judul.
+    // Header tabel berada pada baris ketiga.
+
+    const worksheetRows: (
+      string | number | null
+    )[][] = [
+
+      [reportTitle],
+
+      [reportSubtitle],
+
+      ...dataRows,
+
+    ];
+
+    const dataSheet =
+      XLSX.utils.aoa_to_sheet(worksheetRows);
+
+    const lastColumnIndex =
+      headers.length - 1;
+
+    // ======================================
+    // 7. DATA SHEET MERGE & DIMENSIONS
+    // ======================================
+
+    dataSheet["!merges"] = [
+
+      {
+        s: { r: 0, c: 0 },
+        e: { r: 0, c: lastColumnIndex },
+      },
+
+      {
+        s: { r: 1, c: 0 },
+        e: { r: 1, c: lastColumnIndex },
+      },
+
+    ];
+
+    // Lebar kolom mengikuti template.
+    // Kolom pertama untuk timestamp.
+    // Kolom pengukuran mengikuti pilihan pengguna.
+
+    dataSheet["!cols"] = [
+
+      { wch: 23.83 },
+
+      ...selectedDefinitions.map((_, index) => ({
+        wch: index === 0 ? 18.83 : 13,
+      })),
+
+      ...(hasEnergy
+        ? [
+            { wch: 22.83 },
+            { wch: 13 },
+          ]
+        : []),
+
+    ];
+
+    // Tinggi setiap baris.
+
+    dataSheet["!rows"] = [
+
+      { hpt: 34 },
+
+      { hpt: 15.5 },
+
+      { hpt: 30 },
+
+      ...allRecords.map(() => ({
+        hpt: 15.5,
+      })),
+
+    ];
+
+
+    // ======================================
+    // 8. DATA SHEET STYLING
+    // ======================================
+
+    const thinBorder = {
+
+      top: {
+        style: "thin",
+        color: { rgb: "000000" },
+      },
+
+      bottom: {
+        style: "thin",
+        color: { rgb: "000000" },
+      },
+
+      left: {
+        style: "thin",
+        color: { rgb: "000000" },
+      },
+
+      right: {
+        style: "thin",
+        color: { rgb: "000000" },
+      },
+
+    };
+
+    // --------------------------------------
+    // TITLE: A1 sampai kolom terakhir
+    // --------------------------------------
+
+    dataSheet["A1"].s = {
+
+      font: {
+        name: "Calibri",
+        sz: 14,
+        bold: true,
+        color: { rgb: "000000" },
+      },
+
+      alignment: {
+        horizontal: "center",
+        vertical: "center",
+      },
+
+    };
+
+    // --------------------------------------
+    // SUBTITLE: A2
+    // --------------------------------------
+
+    dataSheet["A2"].s = {
+
+      font: {
+        name: "Calibri",
+        sz: 10,
+        italic: true,
+        color: { rgb: "000000" },
+      },
+
+      alignment: {
+        horizontal: "left",
+        vertical: "center",
+      },
+
+    };
+
+    // --------------------------------------
+    // HEADER: ROW 3
+    // --------------------------------------
+
+    for (
+      let column = 0;
+      column <= lastColumnIndex;
+      column++
+    ) {
+
+      const address =
+        XLSX.utils.encode_cell({
+
+          r: 2,
+          c: column,
+
+        });
+
+      const cell = dataSheet[address];
+
+      if (cell) {
+
+        cell.s = {
+
+          font: {
+            name: "Calibri",
+            sz: 12,
+            color: { rgb: "000000" },
+          },
+
+          alignment: {
+            horizontal: "center",
+            vertical: "center",
+          },
+
+          border: thinBorder,
+
+        };
+
+      }
+
+    }
+
+    // --------------------------------------
+    // BODY: ROW 4 DAN SETERUSNYA
+    // --------------------------------------
+
+    for (
+      let rowIndex = 3;
+      rowIndex < worksheetRows.length;
+      rowIndex++
+    ) {
+
+      for (
+        let column = 0;
+        column <= lastColumnIndex;
+        column++
+      ) {
+
+        const address =
+          XLSX.utils.encode_cell({
+
+            r: rowIndex,
+            c: column,
+
+          });
+
+        const cell = dataSheet[address];
+
+        if (!cell) {
+          continue;
+        }
+
+        // Font isi data.
+        // Tidak menggunakan border atau fill.
+
+        cell.s = {
+
+          font: {
+            name: "Calibri",
+            sz: 12,
+            color: { rgb: "000000" },
+          },
+
+        };
+
+        // Kolom pertama adalah timestamp.
+        if (column === 0) {
+          continue;
+        }
+
+        // Kolom parameter pengukuran.
+        if (
+          column >= 1 &&
+          column <= selectedDefinitions.length
+        ) {
+
+          const field =
+            selectedDefinitions[column - 1];
+
+          if (field.key.startsWith("voltage.")) {
+
+            cell.z = "0.00";
+
+          } else if (
+            field.key.startsWith("current.")
+          ) {
+
+            cell.z = "0.000";
+
+          } else if (
+            field.key.startsWith("activePower.")
+          ) {
+
+            cell.z = "0.000";
+
+          } else {
+
+            cell.z = "0.00000";
+
+          }
+
+        }
+
+        // Energy Delta.
+        if (
+          hasEnergy &&
+          column === selectedDefinitions.length + 1
+        ) {
+
+          cell.z = "0.00000";
+
+        }
+
+        // Biaya Interval.
+        if (
+          hasEnergy &&
+          column === selectedDefinitions.length + 2
+        ) {
+
+          cell.z = "#,##0.00";
+
+        }
+
+      }
+
+    }
+
+
+    // ======================================
+    // 9. CREATE SUMMARY WORKSHEET
+    // ======================================
+
+    setExportProgress(
+      "Membuat format Ringkasan..."
+    );
+
+    const summaryRows: (
+      string | number | null
+    )[][] = [
+
+      ["RINGKASAN DATA MONITORING LISTRIK"],
+
+      [],
+
+      ["Device ID", DEVICE_ID],
+
+      [
+        "Periode Mulai (WIB)",
+        fromWib.replace("T", " "),
+      ],
+
+      [
+        "Periode Selesai (WIB)",
+        toWib.replace("T", " "),
+      ],
+
+      [
+        "Jumlah Record",
+        allRecords.length,
+      ],
+
+    ];
+
+    if (hasEnergy) {
+
+      summaryRows.push(
+
+        [
+          "Tarif PLN (Rp/kWh)",
+          tariff,
+        ],
+
+        [
+          "Baseline Sebelum Periode (kWh)",
+          baselineEnergyKwh,
+        ],
+
+        [
+          "Total Konsumsi Terhitung (kWh)",
+          totalEnergyKwh,
+        ],
+
+        [
+          "Total Estimasi Biaya (Rp)",
+          totalEnergyCost,
+        ],
+
+        [
+          "Interval Berhasil Dihitung",
+          calculatedIntervals,
+        ],
+
+        [
+          "Interval Tanpa Baseline",
+          missingBaselineIntervals,
+        ],
+
+        [
+          "Indikasi Reset Meter",
+          meterResetIntervals,
+        ],
+
+        [
+          "Metode Perhitungan",
+          "Selisih Active Energy Total antar-record x tarif PLN",
+        ],
+
+      );
+
+    }
+
+
+    // ======================================
+    // 10. SUMMARY SHEET DIMENSIONS
+    // ======================================
+
+    const summarySheet =
+      XLSX.utils.aoa_to_sheet(summaryRows);
+
+    summarySheet["!merges"] = [
+
+      {
+        s: { r: 0, c: 0 },
+        e: { r: 0, c: 1 },
+      },
+
+    ];
+
+    summarySheet["!cols"] = [
+
+      { wch: 38.83 },
+
+      { wch: 65.83 },
+
+    ];
+
+    summarySheet["!rows"] =
+      summaryRows.map(() => ({
+        hpt: 15.5,
+      }));
+
+
+    // ======================================
+    // 11. SUMMARY SHEET STYLING
+    // ======================================
+
+    summarySheet["A1"].s = {
+
+      font: {
+        name: "Calibri",
+        sz: 12,
+        bold: true,
+        color: { rgb: "000000" },
+      },
+
+      alignment: {
+        horizontal: "center",
+        vertical: "center",
+      },
+
+    };
+
+    // Seluruh tabel ringkasan memiliki border tipis.
+    // Baris 1 dan 2 tidak menggunakan border.
+
+    for (
+      let rowIndex = 2;
+      rowIndex < summaryRows.length;
+      rowIndex++
+    ) {
+
+      for (
+        let column = 0;
+        column < 2;
+        column++
+      ) {
+
+        const address =
+          XLSX.utils.encode_cell({
+
+            r: rowIndex,
+            c: column,
+
+          });
+
+        // Pastikan cell kosong tetap mempunyai border.
+        const cell = summarySheet[address] ?? {
+
+          t: "s",
+          v: "",
+
+        };
+
+        summarySheet[address] = cell;
+
+        cell.s = {
+
+          font: {
+            name: "Calibri",
+            sz: 12,
+            color: { rgb: "000000" },
+          },
+
+          alignment: {
+            horizontal: "left",
+            vertical: "center",
+          },
+
+          border: thinBorder,
+
+        };
+
+      }
+
+    }
+
+    // --------------------------------------
+    // NUMBER FORMATS SUMMARY
+    // --------------------------------------
+
+    if (hasEnergy) {
+
+      // Tarif PLN.
+      if (summarySheet["B7"]) {
+        summarySheet["B7"].z = "#,##0.00";
+      }
+
+      // Baseline energi.
+      if (summarySheet["B8"]) {
+        summarySheet["B8"].z = "0.00000";
+      }
+
+      // Total konsumsi.
+      if (summarySheet["B9"]) {
+        summarySheet["B9"].z = "0.00000";
+      }
+
+      // Total biaya.
+      if (summarySheet["B10"]) {
+        summarySheet["B10"].z = "#,##0.00";
+      }
+
+    }
+
+
+    // ======================================
+    // 12. CREATE WORKBOOK
+    // ======================================
+
+    const workbook = XLSX.utils.book_new();
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      dataSheet,
+      "Data Pengukuran"
+    );
+
+    XLSX.utils.book_append_sheet(
+      workbook,
+      summarySheet,
+      "Ringkasan"
+    );
+
+
+    // ======================================
+    // 10. DOWNLOAD XLSX
+    // ======================================
+
+    const filename =
+      `PM2120_${fromWib.replace("T", "_").replace(/:/g, "-")}` +
+      `_to_${toWib.replace("T", "_").replace(/:/g, "-")}.xlsx`;
+
+    XLSX.writeFile(
+      workbook,
+      filename
+    );
+
+    setExportProgress(
+      `Berhasil membuat Excel dengan ${allRecords.length.toLocaleString("id-ID")} records.`
+    );
+
+  } catch (error) {
+
+    console.error(
+      "[PM2120 EXPORT] Failed:",
+      error
+    );
+
+    setExportError(
+      error instanceof Error
+        ? error.message
+        : "Gagal membuat file Excel."
+    );
+
+  } finally {
+
+    setExporting(false);
+
+  }
+
+}
+
+
+
+  // ==========================================
+  // ENERGY COST CALCULATION
+  // ==========================================
+
+  const activeEnergyKwh =
+    electrical?.activeEnergyTotal;
+
+  const estimatedEnergyCost =
+    IS_VALID_PLN_TARIFF &&
+    typeof activeEnergyKwh === "number" &&
+    Number.isFinite(activeEnergyKwh) &&
+    activeEnergyKwh >= 0
+      ? activeEnergyKwh * PLN_TARIFF_PER_KWH
+      : null;
 
   const lastUpdate = data?.telemetry.timestamp
     ? new Date(
@@ -478,25 +1716,25 @@ export default function PM2120Page() {
         <MetricCard
           title="Active Power L1"
           value={formatValue(electrical?.activePower.l1, 3)}
-          unit="kW"
+          unit="W"
         />
 
         <MetricCard
           title="Active Power L2"
           value={formatValue(electrical?.activePower.l2, 3)}
-          unit="kW"
+          unit="W"
         />
 
         <MetricCard
           title="Active Power L3"
           value={formatValue(electrical?.activePower.l3, 3)}
-          unit="kW"
+          unit="W"
         />
 
         <MetricCard
           title="Active Power Total"
           value={formatValue(electrical?.activePower.total, 3)}
-          unit="kW"
+          unit="W"
           icon={<Zap className="size-5" />}
           accent="text-primary"
         />
@@ -517,9 +1755,19 @@ export default function PM2120Page() {
         <MetricCard
           title="Active Energy Total"
           value={formatValue(electrical?.activeEnergyTotal, 3)}
-          unit="kWh"
+          unit="Wh"
           icon={<Gauge className="size-5" />}
           accent="text-primary"
+        />
+
+        {/* ESTIMATED ENERGY COST */}
+
+         <MetricCard
+          title="Estimasi Biaya Energi PLN"
+          value={formatRupiah(estimatedEnergyCost)}
+          unit=""
+          icon={<Gauge className="size-5" />}
+          accent="text-green-500"
         />
 
       </MetricSection>
@@ -585,17 +1833,32 @@ export default function PM2120Page() {
         </p>
       </div>
 
-      <button
-        type="button"
-        onClick={refreshMysqlHistory}
-        disabled={mysqlLoading}
-        className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50"
-      >
-        <RefreshCw
-          className={`size-4 ${mysqlLoading ? "animate-spin" : ""}`}
-        />
-        Refresh Data
-      </button>
+      <div className="flex flex-wrap gap-2">
+
+        <button
+          type="button"
+          onClick={refreshMysqlHistory}
+          disabled={mysqlLoading}
+          className="inline-flex items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm hover:bg-muted disabled:opacity-50"
+        >
+          <RefreshCw
+            className={`size-4 ${
+              mysqlLoading ? "animate-spin" : ""
+            }`}
+          />
+          Refresh Data
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setExportOpen(previous => !previous)}
+          className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground hover:bg-primary/90"
+        >
+          <FileSpreadsheet className="size-4" />
+          Export XLSX
+        </button>
+
+      </div>
 
     </div>
 
@@ -614,6 +1877,349 @@ export default function PM2120Page() {
   </CardHeader>
 
   <CardContent>
+
+  {/* ========================================== */}
+  {/* EXPORT XLSX PANEL */}
+  {/* ========================================== */}
+
+  {exportOpen && (
+
+    <div className="mb-6 space-y-5 rounded-lg border p-4">
+
+      {/* HEADER */}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+
+        <div>
+
+          <h3 className="font-semibold">
+            Export Data PM2120 ke Excel
+          </h3>
+
+          <p className="text-sm text-muted-foreground">
+            Pilih periode, parameter, dan tarif listrik.
+          </p>
+
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setExportOpen(false)}
+          disabled={exporting}
+          className="rounded-md border px-3 py-2 text-sm hover:bg-muted"
+        >
+          Tutup
+        </button>
+
+      </div>
+
+      {/* DATE RANGE */}
+
+      <div className="space-y-3">
+
+        <h4 className="text-sm font-semibold">
+          1. Periode Pengambilan Data
+        </h4>
+
+        <div className="grid gap-3 md:grid-cols-2">
+
+          <label className="space-y-1">
+
+            <span className="text-sm font-medium">
+              Tanggal dan Waktu Mulai
+            </span>
+
+            <input
+              type="datetime-local"
+              step="1"
+              value={exportFrom}
+              onChange={(event) =>
+                setExportFrom(event.target.value)
+              }
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            />
+
+          </label>
+
+          <label className="space-y-1">
+
+            <span className="text-sm font-medium">
+              Tanggal dan Waktu Selesai
+            </span>
+
+            <input
+              type="datetime-local"
+              step="1"
+              value={exportTo}
+              onChange={(event) =>
+                setExportTo(event.target.value)
+              }
+              className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+            />
+
+          </label>
+
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          Seluruh waktu diperlakukan sebagai WIB (UTC+7).
+          Waktu mulai dan selesai termasuk dalam rentang pengambilan data.
+        </p>
+
+      </div>
+
+      <div className="border-t" />
+
+      {/* SELECT PARAMETERS */}
+
+      <div className="space-y-3">
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+
+          <div>
+
+            <h4 className="text-sm font-semibold">
+              2. Parameter Pengukuran
+            </h4>
+
+            <p className="text-xs text-muted-foreground">
+              {selectedExportFields.length} parameter dipilih.
+            </p>
+
+          </div>
+
+          <div className="flex gap-2">
+
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() =>
+                setSelectedExportFields(
+                  EXPORT_FIELD_GROUPS.flatMap(
+                    group =>
+                      group.fields.map(field => field.key)
+                  )
+                )
+              }
+              className="rounded-md border px-2 py-1.5 text-xs hover:bg-muted"
+            >
+              Pilih Semua
+            </button>
+
+            <button
+              type="button"
+              disabled={exporting}
+              onClick={() => setSelectedExportFields([])}
+              className="rounded-md border px-2 py-1.5 text-xs hover:bg-muted"
+            >
+              Hapus Pilihan
+            </button>
+
+          </div>
+
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+
+          {EXPORT_FIELD_GROUPS.map((group) => (
+
+            <div
+              key={group.title}
+              className="rounded-md border p-3"
+            >
+
+              <h5 className="mb-3 text-sm font-semibold">
+                {group.title}
+              </h5>
+
+              <div className="space-y-2">
+
+                {group.fields.map((field) => (
+
+                  <label
+                    key={field.key}
+                    className="flex cursor-pointer items-center gap-2 text-sm"
+                  >
+
+                    <input
+                      type="checkbox"
+                      checked={selectedExportFields.includes(
+                        field.key
+                      )}
+                      disabled={exporting}
+                      onChange={() =>
+                        toggleExportField(field.key)
+                      }
+                      className="size-4 accent-primary"
+                    />
+
+                    <span>
+                      {field.label}
+                    </span>
+
+                    <span className="text-xs text-muted-foreground">
+                      ({field.unit})
+                    </span>
+
+                  </label>
+
+                ))}
+
+              </div>
+
+            </div>
+
+          ))}
+
+        </div>
+
+        <p className="text-xs text-muted-foreground">
+          Timestamp selalu disertakan. Parameter yang tidak terbaca
+          akan ditampilkan sebagai sel kosong, bukan angka nol.
+        </p>
+
+      </div>
+
+      {/* TARIFF */}
+
+      {hasEnergySelected && (
+
+        <>
+
+          <div className="border-t" />
+
+          <div className="space-y-3">
+
+            <h4 className="text-sm font-semibold">
+              3. Tarif Listrik PLN
+            </h4>
+
+            <label className="block max-w-md space-y-1">
+
+              <span className="text-sm font-medium">
+                Harga per kWh (Rupiah)
+              </span>
+
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                value={exportTariff}
+                onChange={(event) =>
+                  setExportTariff(event.target.value)
+                }
+                disabled={exporting}
+                placeholder="Contoh: 1699.53"
+                className="w-full rounded-md border bg-background px-3 py-2 text-sm"
+              />
+
+            </label>
+
+            <div className="rounded-md bg-muted/50 p-3 text-sm">
+
+              <p>
+                Tarif default dari `.env`:
+                {" "}
+                <strong>
+                  {IS_VALID_PLN_TARIFF
+                    ? formatRupiah(PLN_TARIFF_PER_KWH)
+                    : "Belum dikonfigurasi"}
+                </strong>
+              </p>
+
+              <p className="mt-1 text-xs text-muted-foreground">
+                Tarif di atas dapat diubah khusus untuk ekspor ini.
+                Perubahan tidak mengubah file .env.
+              </p>
+
+            </div>
+
+          </div>
+
+        </>
+
+      )}
+
+      {/* CALCULATION INFORMATION */}
+
+      {hasEnergySelected && (
+
+        <div className="rounded-md border border-primary/20 bg-muted/30 p-3">
+
+          <h4 className="mb-1 text-sm font-semibold">
+            Metode Perhitungan Biaya
+          </h4>
+
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            Biaya setiap interval dihitung dari selisih Active
+            Energy Total antara dua record berurutan, dikalikan
+            tarif PLN. Record pertama menggunakan baseline sebelum
+            periode ekspor jika tersedia.
+          </p>
+
+        </div>
+
+      )}
+
+      {/* ERROR */}
+
+      {exportError && (
+
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          {exportError}
+        </div>
+
+      )}
+
+      {/* PROGRESS */}
+
+      {exportProgress && (
+
+        <div className="rounded-md bg-muted p-3 text-sm">
+
+          {exportProgress}
+
+        </div>
+
+      )}
+
+      {/* ACTION */}
+
+      <div className="flex flex-wrap justify-end gap-2 border-t pt-4">
+
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={() => setExportOpen(false)}
+          className="rounded-md border px-4 py-2 text-sm hover:bg-muted disabled:opacity-50"
+        >
+          Batal
+        </button>
+
+        <button
+          type="button"
+          disabled={
+            exporting ||
+            selectedExportFields.length === 0
+          }
+          onClick={handleExportXlsx}
+          className="inline-flex items-center gap-2 rounded-md bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+
+          <FileSpreadsheet className="size-4" />
+
+          {exporting
+            ? "Memproses..."
+            : "Buat File Excel"}
+
+        </button>
+
+      </div>
+
+    </div>
+
+  )}
+
 
     {mysqlError && (
       <div className="rounded-md border border-destructive/30 p-3 text-sm text-destructive">

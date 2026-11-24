@@ -88,71 +88,21 @@ export const pm2120TelemetrySchema = z.object({
 
 });
 
-
 // ==========================================================
 // PM2120 STORAGE SCHEMA
-// Sementara tetap mewajibkan angka karena kolom MySQL
-// saat ini masih menggunakan NOT NULL.
+// Semua parameter pengukuran boleh NULL.
+// recordId tetap wajib untuk idempotensi MySQL.
+// Timestamp wajib menggunakan WIB (+07:00).
 // ==========================================================
 
 export const pm2120StorageTelemetrySchema =
-  pm2120TelemetrySchema
-    .extend({
+  pm2120TelemetrySchema.extend({
 
-      recordId: z.string()
-        .min(1)
-        .max(100),
+    recordId: z.string()
+      .min(1)
+      .max(100),
 
-    })
-    .superRefine((data, ctx) => {
-
-      const requiredFields: Array<{
-        path: (string | number)[];
-        value: number | null;
-      }> = [
-
-        { path: ["electrical", "voltage", "l1n"], value: data.electrical.voltage.l1n },
-        { path: ["electrical", "voltage", "l2n"], value: data.electrical.voltage.l2n },
-        { path: ["electrical", "voltage", "l3n"], value: data.electrical.voltage.l3n },
-
-        { path: ["electrical", "voltage", "l12"], value: data.electrical.voltage.l12 },
-        { path: ["electrical", "voltage", "l23"], value: data.electrical.voltage.l23 },
-        { path: ["electrical", "voltage", "l31"], value: data.electrical.voltage.l31 },
-
-        { path: ["electrical", "current", "l1"], value: data.electrical.current.l1 },
-        { path: ["electrical", "current", "l2"], value: data.electrical.current.l2 },
-        { path: ["electrical", "current", "l3"], value: data.electrical.current.l3 },
-        { path: ["electrical", "current", "neutral"], value: data.electrical.current.neutral },
-
-        { path: ["electrical", "activePower", "l1"], value: data.electrical.activePower.l1 },
-        { path: ["electrical", "activePower", "l2"], value: data.electrical.activePower.l2 },
-        { path: ["electrical", "activePower", "l3"], value: data.electrical.activePower.l3 },
-        { path: ["electrical", "activePower", "total"], value: data.electrical.activePower.total },
-
-        { path: ["electrical", "activeEnergyTotal"], value: data.electrical.activeEnergyTotal },
-
-        { path: ["electrical", "truePowerFactor", "l1"], value: data.electrical.truePowerFactor.l1 },
-        { path: ["electrical", "truePowerFactor", "l2"], value: data.electrical.truePowerFactor.l2 },
-        { path: ["electrical", "truePowerFactor", "l3"], value: data.electrical.truePowerFactor.l3 },
-        { path: ["electrical", "truePowerFactor", "total"], value: data.electrical.truePowerFactor.total },
-
-      ];
-
-      for (const field of requiredFields) {
-
-        if (field.value === null) {
-
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: field.path,
-            message: "NULL belum didukung oleh MySQL storage",
-          });
-
-        }
-
-      }
-
-    });
+  });
 
 
 // ==========================================================

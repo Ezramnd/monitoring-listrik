@@ -55,6 +55,11 @@ import {
 import {
   getPM2120History,
   getPM2120HistoryCount,
+  getPM2120ExportHistory,
+  getPM2120ExportHistoryCount,
+  getPM2120EnergyBaseline,
+  PM2120_EXPORT_FIELD_COLUMNS,
+  type PM2120ExportField,
   savePM2120TelemetryBatch,
 } from "./repositories/pm2120Repository.js";
 
@@ -1380,6 +1385,80 @@ app.post(
   }
 );
 
+
+// ==========================================================
+// VALIDATE WIB DATETIME INPUT
+// Format: YYYY-MM-DDTHH:mm:ss
+// Tidak melakukan konversi UTC.
+// ==========================================================
+
+function parseWibDateTimeInput(
+  value: unknown
+): string | null {
+
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const match = value.match(
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/
+  );
+
+  if (!match) {
+    return null;
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = Number(match[6] ?? "0");
+
+  const leapYear =
+    year % 4 === 0 &&
+    (year % 100 !== 0 || year % 400 === 0);
+
+  const daysPerMonth = [
+    31,
+    leapYear ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
+
+  if (
+    year < 2000 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > daysPerMonth[month - 1] ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return null;
+  }
+
+  return (
+    `${match[1]}-${match[2]}-${match[3]} ` +
+    `${match[4]}:${match[5]}:${String(second).padStart(2, "0")}`
+  );
+
+}
+
+
 // ==========================================
 // PM2120 API
 // ==========================================
@@ -1390,6 +1469,196 @@ app.get("/api/pm2120", (_req, res) => {
   res.json(getAllPM2120Data());
 
 });
+
+
+// ==========================================================
+// PM2120 EXPORT API
+// ==========================================================
+
+app.get(
+  "/api/pm2120/:deviceId/export",
+
+  async (req, res) => {
+
+    try {
+
+      const deviceId = String(
+        req.params.deviceId
+      );
+
+      // ======================================
+      // 1. VALIDATE WIB PERIOD
+      // ======================================
+
+      const fromWib = parseWibDateTimeInput(
+        req.query.from
+      );
+
+      const toWib = parseWibDateTimeInput(
+        req.query.to
+      );
+
+      if (!fromWib || !toWib) {
+
+        res.status(400).json({
+          message: "Invalid WIB date/time format",
+        });
+
+        return;
+
+      }
+
+      if (fromWib > toWib) {
+
+        res.status(400).json({
+          message: "Start time must be before end time",
+        });
+
+        return;
+
+      }
+
+      // ======================================
+      // 2. VALIDATE SELECTED FIELDS
+      // ======================================
+
+      const rawFields =
+        typeof req.query.fields === "string"
+          ? req.query.fields
+          : "";
+
+      const requestedFields = rawFields
+        .split(",")
+        .filter(Boolean);
+
+      const allowedFields = new Set<string>(
+        Object.keys(PM2120_EXPORT_FIELD_COLUMNS)
+      );
+
+      if (
+        requestedFields.length === 0 ||
+        requestedFields.some(
+          field => !allowedFields.has(field)
+        )
+      ) {
+
+        res.status(400).json({
+          message: "Invalid or empty export fields",
+        });
+
+        return;
+
+      }
+
+      const fields = [
+        ...new Set(requestedFields),
+      ] as PM2120ExportField[];
+
+      // ======================================
+      // 3. VALIDATE PAGINATION
+      // ======================================
+
+      const page = Number(
+        req.query.page ?? 1
+      );
+
+      const pageSize = Number(
+        req.query.pageSize ?? 5000
+      );
+
+      if (
+        !Number.isInteger(page) ||
+        page < 1 ||
+        !Number.isInteger(pageSize) ||
+        pageSize < 1 ||
+        pageSize > 5000
+      ) {
+
+        res.status(400).json({
+          message: "Invalid export pagination",
+        });
+
+        return;
+
+      }
+
+      const offset =
+        (page - 1) * pageSize;
+
+      // ======================================
+      // 4. GET EXPORT DATA
+      // ======================================
+
+      const [
+        history,
+        total,
+        baselineEnergyKwh,
+      ] = await Promise.all([
+
+        getPM2120ExportHistory(
+          deviceId,
+          fromWib,
+          toWib,
+          fields,
+          pageSize,
+          offset
+        ),
+
+        getPM2120ExportHistoryCount(
+          deviceId,
+          fromWib,
+          toWib
+        ),
+
+        fields.includes("activeEnergyTotal")
+          ? getPM2120EnergyBaseline(
+              deviceId,
+              fromWib
+            )
+          : Promise.resolve(null),
+
+      ]);
+
+      res.json({
+
+        deviceId,
+
+        from: fromWib,
+        to: toWib,
+
+        page,
+        pageSize,
+
+        total,
+
+        totalPages: Math.ceil(
+          total / pageSize
+        ),
+
+        count: history.length,
+
+        baselineEnergyKwh,
+
+        data: history,
+
+      });
+
+    } catch (error) {
+
+      console.error(
+        "[API] PM2120 export failed:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Failed to retrieve PM2120 export data",
+      });
+
+    }
+
+  }
+
+);
 
 
 // Histori PM2120 dari MySQL.

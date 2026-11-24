@@ -13,30 +13,30 @@ interface PM2120HistoryRow extends RowDataPacket {
   record_id: string | null;
   device_id: string;
 
-  voltage_l1n: string;
-  voltage_l2n: string;
-  voltage_l3n: string;
+  voltage_l1n: string | null;
+  voltage_l2n: string | null;
+  voltage_l3n: string | null;
 
-  voltage_l12: string;
-  voltage_l23: string;
-  voltage_l31: string;
+  voltage_l12: string | null;
+  voltage_l23: string | null;
+  voltage_l31: string | null;
 
-  current_l1: string;
-  current_l2: string;
-  current_l3: string;
-  current_neutral: string;
+  current_l1: string | null;
+  current_l2: string | null;
+  current_l3: string | null;
+  current_neutral: string | null;
 
-  active_power_l1: string;
-  active_power_l2: string;
-  active_power_l3: string;
-  active_power_total: string;
+  active_power_l1: string | null;
+  active_power_l2: string | null;
+  active_power_l3: string | null;
+  active_power_total: string | null;
 
-  active_energy_total: string;
+  active_energy_total: string | null;
 
-  true_pf_l1: string;
-  true_pf_l2: string;
-  true_pf_l3: string;
-  true_pf_total: string;
+  true_pf_l1: string | null;
+  true_pf_l2: string | null;
+  true_pf_l3: string | null;
+  true_pf_total: string | null;
 
   measured_at: string;
   received_at: string;
@@ -66,6 +66,73 @@ function toMySQLDate(
 
   return `${date} ${time}.${milliseconds}`;
 }
+
+function toNullableNumber(
+  value: string | null
+): number | null {
+
+  if (value === null) {
+    return null;
+  }
+
+  const parsed = Number(value);
+
+  return Number.isFinite(parsed)
+    ? parsed
+    : null;
+
+}
+
+
+// ==========================================================
+// PM2120 EXPORT FIELD MAPPING
+// ==========================================================
+
+export const PM2120_EXPORT_FIELD_COLUMNS = {
+
+  "voltage.l1n": "voltage_l1n",
+  "voltage.l2n": "voltage_l2n",
+  "voltage.l3n": "voltage_l3n",
+
+  "voltage.l12": "voltage_l12",
+  "voltage.l23": "voltage_l23",
+  "voltage.l31": "voltage_l31",
+
+  "current.l1": "current_l1",
+  "current.l2": "current_l2",
+  "current.l3": "current_l3",
+  "current.neutral": "current_neutral",
+
+  "activePower.l1": "active_power_l1",
+  "activePower.l2": "active_power_l2",
+  "activePower.l3": "active_power_l3",
+  "activePower.total": "active_power_total",
+
+  "activeEnergyTotal": "active_energy_total",
+
+  "truePowerFactor.l1": "true_pf_l1",
+  "truePowerFactor.l2": "true_pf_l2",
+  "truePowerFactor.l3": "true_pf_l3",
+  "truePowerFactor.total": "true_pf_total",
+
+} as const;
+
+export type PM2120ExportField =
+  keyof typeof PM2120_EXPORT_FIELD_COLUMNS;
+
+
+// ==========================================================
+// EXPORT DATABASE ROW
+// ==========================================================
+
+interface PM2120ExportDbRow extends RowDataPacket {
+
+  id: number;
+
+  measured_at: string;
+
+}
+
 
 // ==========================================
 // SAVE PM2120 TELEMETRY
@@ -216,37 +283,37 @@ export async function getPM2120History(
     electrical: {
 
       voltage: {
-        l1n: Number(row.voltage_l1n),
-        l2n: Number(row.voltage_l2n),
-        l3n: Number(row.voltage_l3n),
+        l1n: toNullableNumber(row.voltage_l1n),
+        l2n: toNullableNumber(row.voltage_l2n),
+        l3n: toNullableNumber(row.voltage_l3n),
 
-        l12: Number(row.voltage_l12),
-        l23: Number(row.voltage_l23),
-        l31: Number(row.voltage_l31),
+        l12: toNullableNumber(row.voltage_l12),
+        l23: toNullableNumber(row.voltage_l23),
+        l31: toNullableNumber(row.voltage_l31),
       },
 
       current: {
-        l1: Number(row.current_l1),
-        l2: Number(row.current_l2),
-        l3: Number(row.current_l3),
-        neutral: Number(row.current_neutral),
+        l1: toNullableNumber(row.current_l1),
+        l2: toNullableNumber(row.current_l2),
+        l3: toNullableNumber(row.current_l3),
+        neutral: toNullableNumber(row.current_neutral),
       },
 
       activePower: {
-        l1: Number(row.active_power_l1),
-        l2: Number(row.active_power_l2),
-        l3: Number(row.active_power_l3),
-        total: Number(row.active_power_total),
+        l1: toNullableNumber(row.active_power_l1),
+        l2: toNullableNumber(row.active_power_l2),
+        l3: toNullableNumber(row.active_power_l3),
+        total: toNullableNumber(row.active_power_total),
       },
 
       activeEnergyTotal:
-        Number(row.active_energy_total),
+        toNullableNumber(row.active_energy_total),
 
       truePowerFactor: {
-        l1: Number(row.true_pf_l1),
-        l2: Number(row.true_pf_l2),
-        l3: Number(row.true_pf_l3),
-        total: Number(row.true_pf_total),
+        l1: toNullableNumber(row.true_pf_l1),
+        l2: toNullableNumber(row.true_pf_l2),
+        l3: toNullableNumber(row.true_pf_l3),
+        total: toNullableNumber(row.true_pf_total),
       },
 
     },
@@ -274,6 +341,178 @@ export async function getPM2120HistoryCount(
   );
 
   return Number(rows[0]?.total ?? 0);
+}
+
+
+// ==========================================================
+// COUNT EXPORT RECORDS
+// ==========================================================
+
+export async function getPM2120ExportHistoryCount(
+  deviceId: string,
+  fromWib: string,
+  toWib: string
+): Promise<number> {
+
+  const [rows] = await pool.execute<
+    (RowDataPacket & {
+      total: number | string;
+    })[]
+  >(
+    `
+    SELECT COUNT(*) AS total
+    FROM pm2120_telemetry
+    WHERE device_id = ?
+      AND measured_at >= ?
+      AND measured_at <= ?
+    `,
+    [
+      deviceId,
+      fromWib,
+      toWib,
+    ]
+  );
+
+  return Number(rows[0]?.total ?? 0);
+
+}
+
+
+// ==========================================================
+// GET ENERGY BASELINE BEFORE EXPORT PERIOD
+// ==========================================================
+
+export async function getPM2120EnergyBaseline(
+  deviceId: string,
+  fromWib: string
+): Promise<number | null> {
+
+  interface BaselineRow extends RowDataPacket {
+    active_energy_total: string | null;
+  }
+
+  const [rows] = await pool.execute<BaselineRow[]>(
+    `
+    SELECT active_energy_total
+    FROM pm2120_telemetry
+    WHERE device_id = ?
+      AND measured_at < ?
+      AND active_energy_total IS NOT NULL
+    ORDER BY measured_at DESC, id DESC
+    LIMIT 1
+    `,
+    [
+      deviceId,
+      fromWib,
+    ]
+  );
+
+  if (rows.length === 0) {
+    return null;
+  }
+
+  return toNullableNumber(
+    rows[0].active_energy_total
+  );
+
+}
+
+
+// ==========================================================
+// GET EXPORT HISTORY
+// ==========================================================
+
+export async function getPM2120ExportHistory(
+  deviceId: string,
+  fromWib: string,
+  toWib: string,
+  fields: PM2120ExportField[],
+  limit = 5000,
+  offset = 0
+) {
+
+  const safeLimit = Math.min(
+    Math.max(Math.trunc(limit), 1),
+    5000
+  );
+
+  const safeOffset = Math.max(
+    Math.trunc(offset),
+    0
+  );
+
+  // Hanya kolom dari mapping yang diperbolehkan.
+  const selectedColumns = fields.map(
+    (field, index) => {
+
+      const column =
+        PM2120_EXPORT_FIELD_COLUMNS[field];
+
+      return `${column} AS export_field_${index}`;
+
+    }
+  );
+
+  const [rows] = await pool.execute<
+    PM2120ExportDbRow[]
+  >(
+    `
+    SELECT
+      id,
+      measured_at,
+      ${selectedColumns.join(", ")}
+
+    FROM pm2120_telemetry
+
+    WHERE device_id = ?
+      AND measured_at >= ?
+      AND measured_at <= ?
+
+    ORDER BY measured_at ASC, id ASC
+
+    LIMIT ? OFFSET ?
+    `,
+    [
+      deviceId,
+      fromWib,
+      toWib,
+      safeLimit,
+      safeOffset,
+    ]
+  );
+
+  return rows.map((row) => {
+
+    const values: Partial<
+      Record<PM2120ExportField, number | null>
+    > = {};
+
+    fields.forEach((field, index) => {
+
+      const rawValue = row[
+        `export_field_${index}`
+      ] as string | number | null;
+
+      values[field] =
+        rawValue === null || rawValue === undefined
+          ? null
+          : toNullableNumber(String(rawValue));
+
+    });
+
+    return {
+
+      id: row.id,
+
+      timestamp:
+        `${row.measured_at.replace(" ", "T")}+07:00`,
+
+      values,
+
+    };
+
+  });
+
 }
 
 export async function savePM2120TelemetryBatch(
