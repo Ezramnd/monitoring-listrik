@@ -28,6 +28,10 @@ import {
 } from "./services/mqttStatusStore.js";
 
 import {
+  invalidatePM2120AlertSettingsCache,
+} from "./services/telegramService.js";
+
+import {
   getMotorEvents,
   getMotorEventById,
 } from "./services/motorEventStore.js";
@@ -55,12 +59,20 @@ import {
 import {
   getPM2120History,
   getPM2120HistoryCount,
+  getPM2120DashboardPowerStats,
+  getPM2120Trend,
+  PM2120_TREND_PARAMETERS,
+  type PM2120TrendParameter,
   getPM2120ExportHistory,
   getPM2120ExportHistoryCount,
   getPM2120EnergyBaseline,
   PM2120_EXPORT_FIELD_COLUMNS,
   type PM2120ExportField,
   savePM2120TelemetryBatch,
+
+  getPM2120AlertSettings,
+  savePM2120AlertSettings,
+  type PM2120AlertSettingsInput,
 } from "./repositories/pm2120Repository.js";
 
 import {
@@ -1284,7 +1296,12 @@ app.post(
     // 3. VALIDATE ALL RECORDS
     // ======================================
 
+    
     const records: PM2120Telemetry[] = [];
+
+    const seenRecordIds = new Map<string, string>();
+
+    let duplicateRecordCount = 0;
 
     for (let i = 0; i < lines.length; i++) {
 
@@ -1294,10 +1311,24 @@ app.post(
 
         rawData = JSON.parse(lines[i]);
 
-      } catch {
+      } catch (error) {
+
+        const parseError =
+          error instanceof Error
+            ? error.message
+            : String(error);
+
+        console.error(
+          `[PM2120 STORAGE] Invalid JSON at line ${i + 1}`,
+          {
+            parseError,
+            preview: lines[i].slice(0, 250),
+          }
+        );
 
         res.status(400).json({
           message: "Invalid JSON at line " + (i + 1),
+          parseError,
         });
 
         return;
@@ -1325,9 +1356,65 @@ app.post(
         return;
       }
 
+      // ======================================
+      // VALIDATE RECORD ID
+      // ======================================
+
+      const recordId = result.data.recordId;
+
+      if (
+        typeof recordId !== "string" ||
+        recordId.trim().length === 0
+      ) {
+
+        res.status(400).json({
+          message: "Missing recordId at line " + (i + 1),
+        });
+
+        return;
+      }
+
+      // ======================================
+      // REMOVE DUPLICATE RECORDS
+      // ======================================
+
+      const serializedRecord =
+        JSON.stringify(result.data);
+
+      const existingRecord =
+        seenRecordIds.get(recordId);
+
+      if (existingRecord !== undefined) {
+
+        // ID sama tetapi isi berbeda.
+        // Jangan menghapus atau menerima data secara diam-diam.
+
+        if (existingRecord !== serializedRecord) {
+
+          res.status(409).json({
+            message:
+              "Conflicting recordId at line " + (i + 1),
+
+            recordId,
+          });
+
+          return;
+        }
+
+        duplicateRecordCount++;
+
+        continue;
+      }
+
+      seenRecordIds.set(
+        recordId,
+        serializedRecord
+      );
+
       records.push(result.data);
 
     }
+
 
     // ======================================
     // 4. SAVE ALL RECORDS
@@ -1357,7 +1444,20 @@ app.post(
 
         count: records.length,
 
+        receivedCount: lines.length,
+
+        uniqueRecordCount: records.length,
+
+        duplicateRecordCount,
+
       });
+
+      console.log(
+        `[PM2120 STORAGE] BULK STORED: ${deviceId}` +
+        ` | Received: ${lines.length}` +
+        ` | Unique: ${records.length}` +
+        ` | Duplicates: ${duplicateRecordCount}`
+      );
 
       console.log(
         `[PM2120 STORAGE] BULK STORED: ${deviceId} | ${records.length} records`
@@ -1469,6 +1569,340 @@ app.get("/api/pm2120", (_req, res) => {
   res.json(getAllPM2120Data());
 
 });
+
+
+// ==========================================================
+// PM2120 ALERT SETTINGS API
+// ==========================================================
+
+
+// ==========================================================
+// GET SETTINGS
+// ==========================================================
+
+app.get(
+  "/api/pm2120/:deviceId/alert-settings",
+
+  async (req, res) => {
+
+    try {
+
+      const deviceId =
+        String(req.params.deviceId);
+
+      const saved =
+        await getPM2120AlertSettings(deviceId);
+
+      // Resolve L-N limits first so fallback L-L limits can remain
+      // mathematically consistent with the existing L-N configuration.
+      const voltageMin =
+        saved?.voltageMin ??
+        env.pm2120VoltageMin ??
+        200;
+
+      const voltageMax =
+        saved?.voltageMax ??
+        env.pm2120VoltageMax ??
+        240;
+
+      res.json({
+
+        deviceId,
+
+        // Gunakan database jika sudah tersedia.
+        // Jika belum, gunakan konfigurasi lama sebagai fallback.
+
+        voltageMin,
+
+        voltageMax,
+
+        currentMin:
+          saved?.currentMin ??
+          0,
+
+        currentMax:
+          saved?.currentMax ??
+          env.pm2120CurrentMax ??
+          20,
+
+        voltageLLMin:
+          saved?.voltageLLMin ??
+          Number((voltageMin * Math.sqrt(3)).toFixed(2)),
+
+        voltageLLMax:
+          saved?.voltageLLMax ??
+          Number((voltageMax * Math.sqrt(3)).toFixed(2)),
+
+        energyTariffPerKwh:
+          saved?.energyTariffPerKwh ?? null,
+
+        truePowerFactorMin:
+          saved?.truePowerFactorMin ??
+          env.pm2120PowerFactorMin ??
+          0.5,
+
+      });
+
+    } catch (error) {
+
+      console.error(
+        "[API] Failed to get PM2120 alert settings:",
+        error
+      );
+
+      res.status(500).json({
+
+        message:
+          "Failed to retrieve PM2120 alert settings",
+
+      });
+
+    }
+
+  }
+
+);
+
+
+// ==========================================================
+// UPDATE SETTINGS
+// ==========================================================
+
+app.put(
+  "/api/pm2120/:deviceId/alert-settings",
+
+  async (req, res) => {
+
+    try {
+
+      const deviceId =
+        String(req.params.deviceId);
+
+      const body =
+        req.body &&
+        typeof req.body === "object"
+          ? req.body as Record<string, unknown>
+          : {};
+
+      const readNumber = (
+        key: string
+      ): number | null => {
+
+        const value = body[key];
+
+        return (
+          typeof value === "number" &&
+          Number.isFinite(value)
+        )
+          ? value
+          : null;
+
+      };
+
+      const voltageMin =
+        readNumber("voltageMin");
+
+      const voltageMax =
+        readNumber("voltageMax");
+
+      const currentMin =
+        readNumber("currentMin");
+
+      const currentMax =
+        readNumber("currentMax");
+
+      const voltageLLMin =
+        readNumber("voltageLLMin");
+
+      const voltageLLMax =
+        readNumber("voltageLLMax");
+
+      const energyTariffPerKwh =
+        readNumber("energyTariffPerKwh");
+
+      const truePowerFactorMin =
+        readNumber("truePowerFactorMin");
+
+
+      // ======================================
+      // REQUIRED FIELD VALIDATION
+      // ======================================
+
+      if (
+
+        voltageMin === null ||
+        voltageMax === null ||
+        voltageLLMin === null ||
+        voltageLLMax === null ||
+        currentMin === null ||
+        currentMax === null ||
+        energyTariffPerKwh === null ||
+        truePowerFactorMin === null
+
+      ) {
+
+        res.status(400).json({
+
+          message:
+            "All PM2120 settings must be valid numbers",
+
+        });
+
+        return;
+
+      }
+
+
+      // ======================================
+      // RANGE VALIDATION
+      // ======================================
+
+      if (
+
+        voltageMin <= 0 ||
+        voltageMax <= voltageMin
+
+      ) {
+
+        res.status(400).json({
+
+          message:
+            "Maximum voltage must be greater than minimum voltage",
+
+        });
+
+        return;
+
+      }
+
+      if (
+        voltageLLMin <= 0 ||
+        voltageLLMax <= voltageLLMin
+      ) {
+
+        res.status(400).json({
+          message:
+            "Maximum line-to-line voltage must be greater than minimum line-to-line voltage",
+        });
+
+        return;
+
+      }
+
+      if (
+        currentMin < 0 ||
+        currentMax <= 0 ||
+        currentMin >= currentMax
+      ) {
+
+        res.status(400).json({
+          message:
+            "Minimum current must be zero or greater and lower than maximum current",
+        });
+
+        return;
+
+      }
+
+      if (energyTariffPerKwh < 0) {
+
+        res.status(400).json({
+
+          message:
+            "Energy tariff cannot be negative",
+
+        });
+
+        return;
+
+      }
+
+      if (
+
+        truePowerFactorMin <= 0 ||
+        truePowerFactorMin > 1
+
+      ) {
+
+        res.status(400).json({
+
+          message:
+            "Minimum true power factor must be between 0 and 1",
+
+        });
+
+        return;
+
+      }
+
+
+      // ======================================
+      // SAVE TO MYSQL
+      // ======================================
+
+      const settings: PM2120AlertSettingsInput = {
+
+        deviceId,
+
+        voltageMin,
+
+        voltageMax,
+
+        voltageLLMin,
+
+        voltageLLMax,
+
+        currentMin,
+
+        currentMax,
+
+        energyTariffPerKwh,
+
+        truePowerFactorMin,
+
+      };
+
+      const saved =
+        await savePM2120AlertSettings(settings);
+
+
+      // ======================================
+      // INVALIDATE TELEGRAM CACHE
+      // ======================================
+
+      invalidatePM2120AlertSettingsCache(
+        deviceId
+      );
+
+
+      res.json({
+
+        message:
+          "PM2120 settings successfully saved",
+
+        settings: saved,
+
+      });
+
+    } catch (error) {
+
+      console.error(
+        "[API] Failed to save PM2120 alert settings:",
+        error
+      );
+
+      res.status(500).json({
+
+        message:
+          "Failed to save PM2120 alert settings",
+
+      });
+
+    }
+
+  }
+
+);
 
 
 // ==========================================================
@@ -1739,6 +2173,274 @@ app.get(
 
     }
 
+  }
+);
+
+
+
+
+
+// ==========================================================
+// PM2120 HISTORICAL TREND API
+// Supports quick ranges and custom WIB date/time.
+// Chart points are bucket-averaged to keep long ranges efficient.
+// ==========================================================
+
+function formatWibSqlDateTime(date: Date): string {
+  const wibDate = new Date(date.getTime() + 7 * 60 * 60 * 1000);
+  const year = wibDate.getUTCFullYear();
+  const month = String(wibDate.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(wibDate.getUTCDate()).padStart(2, "0");
+  const hours = String(wibDate.getUTCHours()).padStart(2, "0");
+  const minutes = String(wibDate.getUTCMinutes()).padStart(2, "0");
+  const seconds = String(wibDate.getUTCSeconds()).padStart(2, "0");
+
+  return `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`;
+}
+
+app.get(
+  "/api/pm2120/:deviceId/trend",
+  async (req, res) => {
+    try {
+      const deviceId = String(req.params.deviceId);
+      const range = typeof req.query.range === "string"
+        ? req.query.range
+        : "24h";
+      const parameter1 = typeof req.query.parameter1 === "string"
+        ? req.query.parameter1
+        : "";
+      const parameter2 = typeof req.query.parameter2 === "string"
+        ? req.query.parameter2
+        : "";
+
+      const allowedParameters = new Set(
+        Object.keys(PM2120_TREND_PARAMETERS),
+      );
+
+      if (
+        !allowedParameters.has(parameter1) ||
+        !allowedParameters.has(parameter2)
+      ) {
+        res.status(400).json({
+          message: "Invalid trend parameter.",
+          allowedParameters: [...allowedParameters],
+        });
+        return;
+      }
+
+      const now = new Date();
+      const nowWib = formatWibSqlDateTime(now);
+      const nowWibMs = Date.parse(`${nowWib.replace(" ", "T")}Z`);
+
+      const rangeDurations: Record<string, number> = {
+        "1h": 60 * 60 * 1000,
+        "6h": 6 * 60 * 60 * 1000,
+        "24h": 24 * 60 * 60 * 1000,
+        "7d": 7 * 24 * 60 * 60 * 1000,
+        "30d": 30 * 24 * 60 * 60 * 1000,
+      };
+
+      let fromWib: string;
+      let toWib: string;
+
+      if (range === "custom") {
+        const parsedFrom = parseWibDateTimeInput(req.query.from);
+        const parsedTo = parseWibDateTimeInput(req.query.to);
+
+        if (!parsedFrom || !parsedTo) {
+          res.status(400).json({
+            message: "Custom date/time must use YYYY-MM-DDTHH:mm:ss WIB format.",
+          });
+          return;
+        }
+
+        fromWib = parsedFrom;
+        toWib = parsedTo;
+      } else {
+        const duration = rangeDurations[range];
+
+        if (!duration) {
+          res.status(400).json({
+            message: "Invalid range. Use 1h, 6h, 24h, 7d, 30d, or custom.",
+          });
+          return;
+        }
+
+        toWib = nowWib;
+        fromWib = formatWibSqlDateTime(
+          new Date(now.getTime() - duration),
+        );
+      }
+
+      if (fromWib >= toWib) {
+        res.status(400).json({
+          message: "Start time must be earlier than end time.",
+        });
+        return;
+      }
+
+      if (toWib > nowWib) {
+        res.status(400).json({
+          message: "End time cannot be in the future (WIB).",
+        });
+        return;
+      }
+
+      // Treat WIB wall-clock values as timezone-naive values for duration
+      // arithmetic. The database stores measured_at as WIB DATETIME.
+      const fromMs = Date.parse(`${fromWib.replace(" ", "T")}Z`);
+      const toMs = Date.parse(`${toWib.replace(" ", "T")}Z`);
+      const durationMs = toMs - fromMs;
+      const maximumCustomRangeMs = 90 * 24 * 60 * 60 * 1000;
+
+      if (
+        !Number.isFinite(durationMs) ||
+        durationMs <= 0 ||
+        durationMs > maximumCustomRangeMs
+      ) {
+        res.status(400).json({
+          message: "Trend range must be greater than zero and cannot exceed 90 days.",
+        });
+        return;
+      }
+
+      let compareFromWib: string | undefined;
+      let compareToWib: string | undefined;
+
+      if (parameter1 === parameter2) {
+        if (range === "custom") {
+          const parsedCompareFrom = parseWibDateTimeInput(req.query.compareFrom);
+          const parsedCompareTo = parseWibDateTimeInput(req.query.compareTo);
+
+          if (!parsedCompareFrom || !parsedCompareTo) {
+            res.status(400).json({
+              message: "A second start and end date/time are required when comparing the same parameter.",
+            });
+            return;
+          }
+
+          compareFromWib = parsedCompareFrom;
+          compareToWib = parsedCompareTo;
+
+          if (compareFromWib >= compareToWib) {
+            res.status(400).json({
+              message: "Comparison start time must be earlier than comparison end time.",
+            });
+            return;
+          }
+
+          const compareFromMs = Date.parse(
+            `${compareFromWib.replace(" ", "T")}Z`,
+          );
+          const compareToMs = Date.parse(
+            `${compareToWib.replace(" ", "T")}Z`,
+          );
+          const compareDurationMs = compareToMs - compareFromMs;
+
+          if (
+            !Number.isFinite(compareDurationMs) ||
+            compareDurationMs !== durationMs
+          ) {
+            res.status(400).json({
+              message: "The two comparison periods must have exactly the same duration.",
+            });
+            return;
+          }
+
+          if (compareToMs > nowWibMs) {
+            res.status(400).json({
+              message: "Comparison end time cannot be in the future (WIB).",
+            });
+            return;
+          }
+        } else {
+          // For quick ranges, compare the selected period with the
+          // immediately preceding period of exactly the same duration.
+          compareToWib = fromWib;
+          compareFromWib = new Date(fromMs - durationMs)
+            .toISOString()
+            .slice(0, 19)
+            .replace("T", " ");
+        }
+      }
+
+      // Aim for at most about 1,200 plotted points.
+      // Keep a minimum 5-second bucket, matching storage cadence.
+      const durationSeconds = durationMs / 1000;
+      const bucketSeconds = Math.max(
+        5,
+        Math.ceil(durationSeconds / 1200 / 5) * 5,
+      );
+
+      // Include the complete ending second because storage timestamps
+      // may contain milliseconds.
+      const queryToWib = `${toWib}.999`;
+      const queryCompareToWib = compareToWib
+        ? `${compareToWib}.999`
+        : undefined;
+
+      const trend = await getPM2120Trend(
+        deviceId,
+        fromWib,
+        queryToWib,
+        parameter1 as PM2120TrendParameter,
+        parameter2 as PM2120TrendParameter,
+        bucketSeconds,
+        compareFromWib,
+        queryCompareToWib,
+      );
+
+      res.setHeader("Cache-Control", "no-store");
+      res.json({
+        deviceId,
+        range,
+        from: fromWib.replace(" ", "T"),
+        to: toWib.replace(" ", "T"),
+        ...(compareFromWib && compareToWib
+          ? {
+              compareFrom: compareFromWib.replace(" ", "T"),
+              compareTo: compareToWib.replace(" ", "T"),
+            }
+          : {}),
+        ...trend,
+      });
+    } catch (error) {
+      console.error("[API] PM2120 historical trend failed:", error);
+      res.status(500).json({
+        message: "Failed to retrieve PM2120 historical trend.",
+      });
+    }
+  },
+);
+
+// ==========================================================
+// PM2120 DASHBOARD POWER STATISTICS
+// ==========================================================
+
+app.get(
+  "/api/pm2120/:deviceId/dashboard-stats",
+  async (req, res) => {
+    try {
+      const deviceId = String(req.params.deviceId);
+
+      const stats = await getPM2120DashboardPowerStats(deviceId);
+
+      res.setHeader("Cache-Control", "no-store");
+
+      res.json({
+        deviceId,
+        ...stats,
+      });
+    } catch (error) {
+      console.error(
+        "[API] Failed to get PM2120 dashboard statistics:",
+        error
+      );
+
+      res.status(500).json({
+        message: "Failed to retrieve PM2120 dashboard statistics",
+      });
+    }
   }
 );
 

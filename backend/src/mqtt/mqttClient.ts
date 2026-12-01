@@ -490,6 +490,8 @@ export function startMqttClient(io: Server) {
 
         ["activeEnergyTotal", data.electrical.activeEnergyTotal],
 
+        ["frequency", data.electrical.frequency ?? null],
+
         ["truePowerFactor.l1", data.electrical.truePowerFactor.l1],
         ["truePowerFactor.l2", data.electrical.truePowerFactor.l2],
         ["truePowerFactor.l3", data.electrical.truePowerFactor.l3],

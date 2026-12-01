@@ -8,7 +8,8 @@ import {
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 
 import Dashboard from "@/pages/Dashboard";
-import SinglePhasePage from "@/pages/SinglePhasePage";
+// import ThreePhasePage from "@/pages/ThreePhasePage";
+// import SinglePhasePage from "@/pages/SinglePhasePage";
 import PM2120Page from "@/pages/PM2120Page";
 
 import RemoteSerialPage from "@/pages/RemoteSerialPage";
@@ -29,15 +30,15 @@ function App() {
             element={<Dashboard />}
           />
 
-          <Route
+          {/* <Route
             path="/monitoring/1-phase"
             element={<SinglePhasePage />}
           />
 
           <Route
             path="/monitoring/3-phase"
-            element={<Dashboard />}
-          />
+            element={<ThreePhasePage />}
+          /> */}
           <Route
             path="/monitoring/pm2120"
             element={<PM2120Page />}

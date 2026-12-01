@@ -1,6 +1,11 @@
 
 import { env } from "../config/env.js";
 
+import {
+  getPM2120AlertSettings,
+  type PM2120AlertSettings,
+} from "../repositories/pm2120Repository.js";
+
 import type {
   PM2120Telemetry,
 } from "../schemas/pm2120.schema.js";
@@ -75,6 +80,84 @@ interface AlertTransition {
 
 const alertStates = new Map<string, boolean>();
 
+
+// ==========================================================
+// PM2120 ALERT SETTINGS CACHE
+// ==========================================================
+
+const ALERT_SETTINGS_CACHE_TTL = 5000;
+
+const alertSettingsCache = new Map<
+  string,
+  {
+    settings: PM2120AlertSettings | null;
+    fetchedAt: number;
+  }
+>();
+
+
+// ==========================================================
+// GET CACHED SETTINGS
+// ==========================================================
+
+async function getCachedPM2120AlertSettings(
+  deviceId: string
+): Promise<PM2120AlertSettings | null> {
+
+  const cached =
+    alertSettingsCache.get(deviceId);
+
+  const now = Date.now();
+
+  if (
+
+    cached &&
+    now - cached.fetchedAt <
+      ALERT_SETTINGS_CACHE_TTL
+
+  ) {
+
+    return cached.settings;
+
+  }
+
+  const settings =
+    await getPM2120AlertSettings(deviceId);
+
+  alertSettingsCache.set(deviceId, {
+
+    settings,
+
+    fetchedAt: now,
+
+  });
+
+  return settings;
+
+}
+
+
+// ==========================================================
+// INVALIDATE CACHE AFTER UPDATE
+// ==========================================================
+
+export function invalidatePM2120AlertSettingsCache(
+  deviceId?: string
+): void {
+
+  if (deviceId) {
+
+    alertSettingsCache.delete(deviceId);
+
+    return;
+
+  }
+
+  alertSettingsCache.clear();
+
+}
+
+
 let notificationQueue: Promise<void> =
   Promise.resolve();
 
@@ -113,6 +196,12 @@ async function evaluatePM2120Telemetry(
   data: PM2120Telemetry
 ): Promise<void> {
 
+  // Ambil konfigurasi alert terbaru dari MySQL.
+  const settings =
+    await getCachedPM2120AlertSettings(
+      data.deviceId
+    );
+
   const {
     voltage,
     current,
@@ -125,8 +214,13 @@ async function evaluatePM2120Telemetry(
   // VOLTAGE ALERT
   // ======================================
 
-  const minVoltage = env.pm2120VoltageMin;
-  const maxVoltage = env.pm2120VoltageMax;
+  const minVoltage =
+    settings?.voltageMin ??
+    env.pm2120VoltageMin;
+
+  const maxVoltage =
+    settings?.voltageMax ??
+    env.pm2120VoltageMax;
 
   if (
     minVoltage !== undefined &&
@@ -195,7 +289,9 @@ async function evaluatePM2120Telemetry(
   // CURRENT ALERT
   // ======================================
 
-  const maxCurrent = env.pm2120CurrentMax;
+  const maxCurrent =
+    settings?.currentMax ??
+    env.pm2120CurrentMax;
 
   if (
     maxCurrent !== undefined &&
@@ -241,8 +337,9 @@ async function evaluatePM2120Telemetry(
   // ======================================
 
   const minPowerFactor =
+    settings?.truePowerFactorMin ??
     env.pm2120PowerFactorMin;
-
+    
   if (
     minPowerFactor !== undefined &&
     minPowerFactor > 0 &&

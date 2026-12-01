@@ -42,6 +42,7 @@ export interface PM2120HistoryRow {
     };
 
     activeEnergyTotal: number | null;
+    frequency: number | null;
 
     truePowerFactor: {
       l1: number | null;

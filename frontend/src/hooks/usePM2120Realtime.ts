@@ -89,6 +89,9 @@ export interface PM2120Telemetry {
 
     activeEnergyTotal: PM2120NullableNumber;
 
+    // Optional while older ESP32 firmware is still deployed.
+    frequency?: PM2120NullableNumber;
+
     truePowerFactor: {
       l1: PM2120NullableNumber;
       l2: PM2120NullableNumber;

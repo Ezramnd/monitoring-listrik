@@ -1,11 +1,9 @@
 import {
-  Activity,
   AlertTriangle,
   Clock3,
   Gauge,
   LayoutDashboard,
   Settings,
-  Zap,
   Terminal,
   Cpu,
 } from "lucide-react";
@@ -25,6 +23,8 @@ import {
   SidebarMenuItem,
 } from "@/components/ui/sidebar";
 
+import logo_sidebar from '/src/assets/logo_ipsrs.jpeg';
+
 const mainNavigation = [
   {
     title: "Dashboard",
@@ -35,17 +35,7 @@ const mainNavigation = [
 
 const monitoringNavigation = [
   {
-    title: "Monitoring 1 Phase",
-    icon: Zap,
-    url: "/monitoring/1-phase",
-  },
-  {
-    title: "Monitoring 3 Phase",
-    icon: Activity,
-    url: "/monitoring/3-phase",
-  },
-  {
-    title: "Monitoring PM2120",
+    title: "AC Central IGD",
     icon: Gauge,
     url: "/monitoring/pm2120",
   },
@@ -95,7 +85,11 @@ export function AppSidebar() {
       <SidebarHeader className="border-b border-sidebar-border">
         <div className="flex items-center gap-3 px-2 py-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
-            <Zap className="size-5" />
+            <img 
+              src={logo_sidebar} 
+              alt="Icon" 
+              className="size-10 object-contain" 
+            />
           </div>
 
           <div className="min-w-0 group-data-[collapsible=icon]:hidden">

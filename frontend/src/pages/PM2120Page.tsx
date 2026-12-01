@@ -1,4 +1,8 @@
-import { useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type ReactNode,
+} from "react";
 
 import * as XLSX from "xlsx-js-style";
 
@@ -10,6 +14,7 @@ import {
   RefreshCw,
   Zap,
   FileSpreadsheet,
+  Save,
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +58,54 @@ import {
 // ==========================================
 
 const DEVICE_ID = "PM2120-001";
+
+
+// ==========================================================
+// PM2120 ALERT SETTINGS TYPES
+// ==========================================================
+
+interface PM2120AlertSettingsResponse {
+
+  deviceId: string;
+
+  voltageMin: number;
+
+  voltageMax: number;
+
+  voltageLLMin: number;
+
+  voltageLLMax: number;
+
+  currentMin: number;
+
+  currentMax: number;
+
+  energyTariffPerKwh: number | null;
+
+  truePowerFactorMin: number;
+
+}
+
+interface PM2120AlertSettingsForm {
+
+  voltageMin: string;
+
+  voltageMax: string;
+
+  voltageLLMin: string;
+
+  voltageLLMax: string;
+
+  currentMin: string;
+
+  currentMax: string;
+
+  energyTariffPerKwh: string;
+
+  truePowerFactorMin: string;
+
+}
+
 
 // ==========================================
 // PLN TARIFF CONFIGURATION
@@ -444,54 +497,173 @@ function MetricCard({
   );
 }
 
+
+// ==========================================================
+// METRIC SECTION SETTING INPUT
+// ==========================================================
+
+function SectionSettingInput({
+
+  label,
+
+  unit,
+
+  value,
+
+  step,
+
+  onChange,
+
+}: {
+
+  label: string;
+
+  unit: string;
+
+  value: string;
+
+  step: string;
+
+  onChange: (value: string) => void;
+
+}) {
+
+  return (
+
+    <label className="flex min-w-0 flex-col gap-1">
+
+      <span className="text-[11px] font-medium text-muted-foreground">
+
+        {label} ({unit})
+
+      </span>
+
+      <input
+
+        type="number"
+
+        inputMode="decimal"
+
+        min="0"
+
+        step={step}
+
+        value={value}
+
+        onChange={(event) =>
+          onChange(event.target.value)
+        }
+
+        className="h-9 w-28 rounded-md border border-input bg-background px-2 text-sm tabular-nums outline-none focus:ring-2 focus:ring-ring"
+
+      />
+
+    </label>
+
+  );
+
+}
+
+
+
 // ==========================================
 // METRIC SECTION
 // ==========================================
 
 function MetricSection({
+
   title,
+
   description,
+
   icon,
+
   children,
+
+  controls,
+
   columns = "sm:grid-cols-2 lg:grid-cols-3",
+
 }: {
+
   title: string;
+
   description: string;
+
   icon: ReactNode;
+
   children: ReactNode;
+
+  controls?: ReactNode;
+
   columns?: string;
+
 }) {
 
   return (
+
     <section className="space-y-3">
 
-      <div className="flex items-start gap-3">
+      {/* SECTION HEADER */}
 
-        <div className="mt-0.5 rounded-lg bg-muted p-2 text-muted-foreground">
-          {icon}
+      <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+
+        {/* TITLE */}
+
+        <div className="flex items-start gap-3">
+
+          <div className="mt-0.5 rounded-lg bg-muted p-2 text-muted-foreground">
+
+            {icon}
+
+          </div>
+
+          <div>
+
+            <h2 className="text-lg font-semibold tracking-tight">
+
+              {title}
+
+            </h2>
+
+            <p className="text-sm text-muted-foreground">
+
+              {description}
+
+            </p>
+
+          </div>
+
         </div>
 
-        <div>
+        {/* SETTING INPUTS */}
 
-          <h2 className="text-lg font-semibold tracking-tight">
-            {title}
-          </h2>
+        {controls && (
 
-          <p className="text-sm text-muted-foreground">
-            {description}
-          </p>
+          <div className="flex flex-wrap items-end gap-2 md:justify-end">
 
-        </div>
+            {controls}
+
+          </div>
+
+        )}
 
       </div>
 
+      {/* METRIC CARDS */}
+
       <div className={`grid gap-3 ${columns}`}>
+
         {children}
+
       </div>
 
     </section>
+
   );
+
 }
+
 
 // ==========================================
 // MAIN PAGE
@@ -517,6 +689,47 @@ export default function PM2120Page() {
   } = usePM2120History(DEVICE_ID);
 
   const electrical = data?.telemetry.electrical;
+
+
+// ==========================================================
+// PM2120 ALERT SETTINGS STATE
+// ==========================================================
+
+const [alertSettings, setAlertSettings] =
+  useState<PM2120AlertSettingsForm>({
+
+    voltageMin: "200",
+
+    voltageMax: "240",
+
+    voltageLLMin: "346.41",
+
+    voltageLLMax: "415.69",
+
+    currentMin: "0",
+
+    currentMax: "20",
+
+    energyTariffPerKwh:
+      IS_VALID_PLN_TARIFF
+        ? String(PLN_TARIFF_PER_KWH)
+        : "0",
+
+    truePowerFactorMin: "0.5",
+
+  });
+
+const [settingsLoading, setSettingsLoading] =
+  useState(true);
+
+const [settingsSaving, setSettingsSaving] =
+  useState(false);
+
+const [settingsError, setSettingsError] =
+  useState<string | null>(null);
+
+const [settingsMessage, setSettingsMessage] =
+  useState<string | null>(null);
 
 
 // ==========================================================
@@ -550,6 +763,422 @@ const [exportError, setExportError] =
 
 const hasEnergySelected =
   selectedExportFields.includes("activeEnergyTotal");
+
+
+// ==========================================================
+// LOAD PM2120 ALERT SETTINGS
+// ==========================================================
+
+useEffect(() => {
+
+  let cancelled = false;
+
+  async function loadAlertSettings() {
+
+    try {
+
+      const response = await fetch(
+
+        `${API_URL}/api/pm2120/${encodeURIComponent(DEVICE_ID)}/alert-settings`
+
+      );
+
+      const result =
+        await response.json() as
+          PM2120AlertSettingsResponse & {
+            message?: string;
+          };
+
+      if (!response.ok) {
+
+        throw new Error(
+          result.message ??
+          "Gagal mengambil pengaturan PM2120."
+        );
+
+      }
+
+      if (cancelled) {
+        return;
+      }
+
+      // Gunakan tarif database jika sudah tersedia.
+      // Jika belum, gunakan tarif .env lama.
+
+      const tariff =
+        result.energyTariffPerKwh ??
+        (
+          IS_VALID_PLN_TARIFF
+            ? PLN_TARIFF_PER_KWH
+            : 0
+        );
+
+      setAlertSettings({
+
+        voltageMin:
+          String(result.voltageMin),
+
+        voltageMax:
+          String(result.voltageMax),
+
+        voltageLLMin:
+          String(result.voltageLLMin),
+
+        voltageLLMax:
+          String(result.voltageLLMax),
+
+        currentMin:
+          String(result.currentMin),
+
+        currentMax:
+          String(result.currentMax),
+
+        energyTariffPerKwh:
+          String(tariff),
+
+        truePowerFactorMin:
+          String(result.truePowerFactorMin),
+
+      });
+
+      // Jadikan tarif tersimpan sebagai
+      // default untuk ekspor XLSX.
+
+      setExportTariff(
+        String(tariff)
+      );
+
+    } catch (error) {
+
+      if (!cancelled) {
+
+        setSettingsError(
+
+          error instanceof Error
+            ? error.message
+            : "Gagal mengambil pengaturan PM2120."
+
+        );
+
+      }
+
+    } finally {
+
+      if (!cancelled) {
+
+        setSettingsLoading(false);
+
+      }
+
+    }
+
+  }
+
+  void loadAlertSettings();
+
+  return () => {
+
+    cancelled = true;
+
+  };
+
+}, []);
+
+
+// ==========================================================
+// SAVE PM2120 ALERT SETTINGS
+// ==========================================================
+
+async function handleSaveAlertSettings() {
+
+  setSettingsError(null);
+
+  setSettingsMessage(null);
+
+
+  // ======================================
+  // CONVERT INPUT TO NUMBER
+  // ======================================
+
+  if (
+
+    Object.values(alertSettings).some(
+      value => value.trim() === ""
+    )
+
+  ) {
+
+    setSettingsError(
+      "Semua pengaturan harus diisi."
+    );
+
+    return;
+
+  }
+
+  const voltageMin =
+    Number(alertSettings.voltageMin);
+
+  const voltageMax =
+    Number(alertSettings.voltageMax);
+
+  const voltageLLMin =
+    Number(alertSettings.voltageLLMin);
+
+  const voltageLLMax =
+    Number(alertSettings.voltageLLMax);
+
+  const currentMin =
+    Number(alertSettings.currentMin);
+
+  const currentMax =
+    Number(alertSettings.currentMax);
+
+  const energyTariffPerKwh =
+    Number(alertSettings.energyTariffPerKwh);
+
+  const truePowerFactorMin =
+    Number(alertSettings.truePowerFactorMin);
+
+
+  // ======================================
+  // VALIDATE NUMBERS
+  // ======================================
+
+  if (
+
+    ![
+
+      voltageMin,
+
+      voltageMax,
+
+      voltageLLMin,
+
+      voltageLLMax,
+
+      currentMin,
+
+      currentMax,
+
+      energyTariffPerKwh,
+
+      truePowerFactorMin,
+
+    ].every(Number.isFinite)
+
+  ) {
+
+    setSettingsError(
+      "Terdapat angka yang tidak valid."
+    );
+
+    return;
+
+  }
+
+
+  // ======================================
+  // VALIDATE RANGES
+  // ======================================
+
+  if (
+
+    voltageMin <= 0 ||
+    voltageMax <= voltageMin
+
+  ) {
+
+    setSettingsError(
+      "Voltage maksimum harus lebih besar dari minimum."
+    );
+
+    return;
+
+  }
+
+  if (
+    currentMin < 0 ||
+    currentMax <= 0 ||
+    currentMin >= currentMax
+  ) {
+
+    setSettingsError(
+      "Current minimum harus nol atau lebih, dan harus lebih kecil dari current maksimum."
+    );
+
+    return;
+
+  }
+
+  if (
+    voltageLLMin <= 0 ||
+    voltageLLMax <= voltageLLMin
+  ) {
+
+    setSettingsError(
+      "Voltage L-L maksimum harus lebih besar dari minimum."
+    );
+
+    return;
+
+  }
+
+  if (energyTariffPerKwh < 0) {
+
+    setSettingsError(
+      "Tarif PLN tidak boleh negatif."
+    );
+
+    return;
+
+  }
+
+  if (
+
+    truePowerFactorMin <= 0 ||
+    truePowerFactorMin > 1
+
+  ) {
+
+    setSettingsError(
+      "Minimum True PF harus berada di antara 0 dan 1."
+    );
+
+    return;
+
+  }
+
+
+  // ======================================
+  // SEND TO BACKEND
+  // ======================================
+
+  setSettingsSaving(true);
+
+  try {
+
+    const response = await fetch(
+
+      `${API_URL}/api/pm2120/${encodeURIComponent(DEVICE_ID)}/alert-settings`,
+
+      {
+
+        method: "PUT",
+
+        headers: {
+
+          "Content-Type": "application/json",
+
+        },
+
+        body: JSON.stringify({
+
+          voltageMin,
+
+          voltageMax,
+
+          voltageLLMin,
+
+          voltageLLMax,
+
+          currentMin,
+
+          currentMax,
+
+          energyTariffPerKwh,
+
+          truePowerFactorMin,
+
+        }),
+
+      }
+
+    );
+
+    const result = await response.json() as {
+
+      message?: string;
+
+      settings?: PM2120AlertSettingsResponse;
+
+    };
+
+    if (!response.ok || !result.settings) {
+
+      throw new Error(
+
+        result.message ??
+        "Gagal menyimpan pengaturan."
+
+      );
+
+    }
+
+    const saved = result.settings;
+
+
+    // ======================================
+    // UPDATE FRONTEND STATE
+    // ======================================
+
+    setAlertSettings({
+
+      voltageMin:
+        String(saved.voltageMin),
+
+      voltageMax:
+        String(saved.voltageMax),
+
+      voltageLLMin:
+        String(saved.voltageLLMin),
+
+      voltageLLMax:
+        String(saved.voltageLLMax),
+
+      currentMin:
+        String(saved.currentMin),
+
+      currentMax:
+        String(saved.currentMax),
+
+      energyTariffPerKwh:
+        String(saved.energyTariffPerKwh),
+
+      truePowerFactorMin:
+        String(saved.truePowerFactorMin),
+
+    });
+
+
+    // Update default tarif ekspor XLSX.
+
+    setExportTariff(
+      String(saved.energyTariffPerKwh)
+    );
+
+
+    setSettingsMessage(
+      "Pengaturan PM2120 berhasil disimpan."
+    );
+
+  } catch (error) {
+
+    setSettingsError(
+
+      error instanceof Error
+        ? error.message
+        : "Gagal menyimpan pengaturan PM2120."
+
+    );
+
+  } finally {
+
+    setSettingsSaving(false);
+
+  }
+
+}
 
 
 // ==========================================================
@@ -1454,9 +2083,7 @@ async function handleExportXlsx() {
   }
 
 }
-
-
-
+  
   // ==========================================
   // ENERGY COST CALCULATION
   // ==========================================
@@ -1464,13 +2091,27 @@ async function handleExportXlsx() {
   const activeEnergyKwh =
     electrical?.activeEnergyTotal;
 
+  const currentTariff =
+    Number(alertSettings.energyTariffPerKwh);
+
   const estimatedEnergyCost =
-    IS_VALID_PLN_TARIFF &&
+
+    alertSettings.energyTariffPerKwh.trim() !== "" &&
+
+    Number.isFinite(currentTariff) &&
+
+    currentTariff >= 0 &&
+
     typeof activeEnergyKwh === "number" &&
+
     Number.isFinite(activeEnergyKwh) &&
+
     activeEnergyKwh >= 0
-      ? activeEnergyKwh * PLN_TARIFF_PER_KWH
+
+      ? activeEnergyKwh * currentTariff
+
       : null;
+
 
   const lastUpdate = data?.telemetry.timestamp
     ? new Date(
@@ -1560,9 +2201,50 @@ async function handleExportXlsx() {
 
           </Badge>
 
+          <button
+
+            type="button"
+
+            onClick={handleSaveAlertSettings}
+
+            disabled={
+              settingsLoading ||
+              settingsSaving
+            }
+
+            className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+
+          >
+
+            <Save className="size-4" />
+
+            {settingsLoading
+              ? "Memuat Pengaturan..."
+              : settingsSaving
+                ? "Menyimpan..."
+                : "Simpan Pengaturan"}
+
+          </button>
+
         </div>
 
       </div>
+
+      {settingsError && (
+
+        <div className="rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          {settingsError}
+        </div>
+
+      )}
+
+      {settingsMessage && (
+
+        <div className="rounded-md border border-green-500/30 bg-green-500/5 p-3 text-sm text-green-600">
+          {settingsMessage}
+        </div>
+
+      )}
 
       {/* ================================== */}
       {/* LIVE INFORMATION */}
@@ -1622,11 +2304,101 @@ async function handleExportXlsx() {
       {/* 1. VOLTAGE */}
       {/* ================================== */}
 
-      <MetricSection
-        title="Voltage"
-        description="Tegangan antar fasa dan fasa ke netral"
-        icon={<Zap className="size-4" />}
-      >
+      
+        <MetricSection
+
+          title="Voltage"
+
+          description="Batas L-N untuk alert tegangan dan batas L-L untuk rentang gauge dashboard."
+
+          icon={<Zap className="size-4" />}
+
+          controls={
+
+            <>
+
+              <SectionSettingInput
+
+                label="Minimum L-N"
+
+                unit="V"
+
+                step="0.1"
+
+                value={alertSettings.voltageMin}
+
+                onChange={(value) =>
+                  setAlertSettings(previous => ({
+                    ...previous,
+                    voltageMin: value,
+                  }))
+                }
+
+              />
+
+              <SectionSettingInput
+
+                label="Maksimum L-N"
+
+                unit="V"
+
+                step="0.1"
+
+                value={alertSettings.voltageMax}
+
+                onChange={(value) =>
+                  setAlertSettings(previous => ({
+                    ...previous,
+                    voltageMax: value,
+                  }))
+                }
+
+              />
+
+              <SectionSettingInput
+
+                label="Minimum L-L"
+
+                unit="V"
+
+                step="0.1"
+
+                value={alertSettings.voltageLLMin}
+
+                onChange={(value) =>
+                  setAlertSettings(previous => ({
+                    ...previous,
+                    voltageLLMin: value,
+                  }))
+                }
+
+              />
+
+              <SectionSettingInput
+
+                label="Maksimum L-L"
+
+                unit="V"
+
+                step="0.1"
+
+                value={alertSettings.voltageLLMax}
+
+                onChange={(value) =>
+                  setAlertSettings(previous => ({
+                    ...previous,
+                    voltageLLMax: value,
+                  }))
+                }
+
+              />
+
+            </>
+
+          }
+
+        >
+
 
         <MetricCard
           title="Voltage L1 – N"
@@ -1670,12 +2442,65 @@ async function handleExportXlsx() {
       {/* 2. CURRENT */}
       {/* ================================== */}
 
-      <MetricSection
-        title="Current"
-        description="Arus pada masing-masing fasa dan penghantar netral"
-        icon={<Activity className="size-4" />}
-        columns="sm:grid-cols-2 lg:grid-cols-4"
-      >
+      
+        <MetricSection
+
+          title="Current"
+
+          description="Minimum untuk rentang gauge; maksimum juga digunakan sebagai ambang alert arus."
+
+          icon={<Activity className="size-4" />}
+
+          columns="sm:grid-cols-2 lg:grid-cols-4"
+
+          controls={
+
+            <>
+
+              <SectionSettingInput
+
+                label="Minimum"
+
+                unit="A"
+
+                step="0.01"
+
+                value={alertSettings.currentMin}
+
+                onChange={(value) =>
+                  setAlertSettings(previous => ({
+                    ...previous,
+                    currentMin: value,
+                  }))
+                }
+
+              />
+
+              <SectionSettingInput
+
+                label="Maksimum"
+
+                unit="A"
+
+                step="0.01"
+
+                value={alertSettings.currentMax}
+
+                onChange={(value) =>
+                  setAlertSettings(previous => ({
+                    ...previous,
+                    currentMax: value,
+                  }))
+                }
+
+              />
+
+            </>
+
+          }
+
+        >
+
 
         <MetricCard
           title="Current L1"
@@ -1745,17 +2570,47 @@ async function handleExportXlsx() {
       {/* 4. ENERGY */}
       {/* ================================== */}
 
-      <MetricSection
-        title="Energy"
-        description="Akumulasi energi aktif yang tercatat oleh power meter"
-        icon={<Gauge className="size-4" />}
-        columns="sm:grid-cols-2 lg:grid-cols-3"
-      >
+      
+        <MetricSection
+
+          title="Energy"
+
+          description="Akumulasi energi aktif yang tercatat oleh power meter"
+
+          icon={<Gauge className="size-4" />}
+
+          columns="sm:grid-cols-2 lg:grid-cols-3"
+
+          controls={
+
+            <SectionSettingInput
+
+              label="Tarif PLN"
+
+              unit="Rp/kWh"
+
+              step="0.01"
+
+              value={alertSettings.energyTariffPerKwh}
+
+              onChange={(value) =>
+                setAlertSettings(previous => ({
+                  ...previous,
+                  energyTariffPerKwh: value,
+                }))
+              }
+
+            />
+
+          }
+
+        >
+
 
         <MetricCard
           title="Active Energy Total"
-          value={formatValue(electrical?.activeEnergyTotal, 3)}
-          unit="Wh"
+          value={formatValue(electrical?.activeEnergyTotal, 2)}
+          unit="kWh"
           icon={<Gauge className="size-5" />}
           accent="text-primary"
         />
@@ -1773,14 +2628,62 @@ async function handleExportXlsx() {
       </MetricSection>
 
       {/* ================================== */}
-      {/* 5. TRUE POWER FACTOR */}
+      {/* 5. FREQUENCY */}
       {/* ================================== */}
 
       <MetricSection
-        title="True Power Factor"
-        description="True power factor pada setiap fasa dan nilai total sistem"
-        icon={<ArrowLeftRight className="size-4" />}
+        title="Frequency"
+        description="Frekuensi jaringan listrik dari PM2120, diperbarui secara realtime melalui MQTT."
+        icon={<RadioTower className="size-4" />}
+        columns="sm:grid-cols-2 lg:grid-cols-3"
       >
+        <MetricCard
+          title="Frequency"
+          value={formatValue(electrical?.frequency, 2)}
+          unit="Hz"
+          icon={<RadioTower className="size-5" />}
+          accent="text-primary"
+        />
+      </MetricSection>
+
+      {/* ================================== */}
+      {/* 6. TRUE POWER FACTOR */}
+      {/* ================================== */}
+
+      
+        <MetricSection
+
+          title="True Power Factor"
+
+          description="True power factor pada setiap fasa dan nilai total sistem"
+
+          icon={<ArrowLeftRight className="size-4" />}
+
+          controls={
+
+            <SectionSettingInput
+
+              label="Minimum PF Total"
+
+              unit="PF"
+
+              step="0.01"
+
+              value={alertSettings.truePowerFactorMin}
+
+              onChange={(value) =>
+                setAlertSettings(previous => ({
+                  ...previous,
+                  truePowerFactorMin: value,
+                }))
+              }
+
+            />
+
+          }
+
+        >
+
 
         <MetricCard
           title="True PF L1"
@@ -2118,18 +3021,24 @@ async function handleExportXlsx() {
             <div className="rounded-md bg-muted/50 p-3 text-sm">
 
               <p>
-                Tarif default dari `.env`:
+                Tarif dari pengaturan PM2120:
                 {" "}
                 <strong>
-                  {IS_VALID_PLN_TARIFF
-                    ? formatRupiah(PLN_TARIFF_PER_KWH)
-                    : "Belum dikonfigurasi"}
+                  {alertSettings.energyTariffPerKwh.trim() !== "" &&
+                    Number.isFinite(
+                      Number(alertSettings.energyTariffPerKwh)
+                    )
+                      ? formatRupiah(
+                          Number(alertSettings.energyTariffPerKwh)
+                        )
+                      : "Belum dikonfigurasi"}
                 </strong>
               </p>
 
               <p className="mt-1 text-xs text-muted-foreground">
-                Tarif di atas dapat diubah khusus untuk ekspor ini.
-                Perubahan tidak mengubah file .env.
+                Tarif default mengikuti pengaturan PM2120.
+                Tarif ini dapat diubah khusus untuk ekspor ini
+                tanpa mengubah konfigurasi utama.
               </p>
 
             </div>

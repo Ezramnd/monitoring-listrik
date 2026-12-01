@@ -74,6 +74,9 @@ export const pm2120TelemetrySchema = z.object({
     // Energy
     activeEnergyTotal: nullableNonNegative,
 
+    // Optional for compatibility with firmware versions before frequency support.
+    frequency: nullableNonNegative.optional(),
+
     // True Power Factor
     // PF setiap fase tetap dipertahankan.
     // Nilai null tidak membatalkan telemetry.
