@@ -57,18 +57,18 @@ const managementNavigation = [
   },
 ];
 
-const futureNavigation = [
-  {
-    title: "Motor Events",
-    icon: Gauge,
-  },
-  {
-    title: "History",
-    icon: Clock3,
-  },
+const alertsNavigation = [
   {
     title: "Alerts",
     icon: AlertTriangle,
+    url: "/alerts",
+  },
+];
+
+const futureNavigation = [
+  {
+    title: "History",
+    icon: Clock3,
   },
   {
     title: "Settings",
@@ -231,6 +231,28 @@ export function AppSidebar() {
 
         </SidebarGroupContent>
 
+      </SidebarGroup>
+
+      {/* ALERTS */}
+
+      <SidebarGroup>
+        <SidebarGroupLabel>Monitoring Events</SidebarGroupLabel>
+        <SidebarGroupContent>
+          <SidebarMenu>
+            {alertsNavigation.map((item) => (
+              <SidebarMenuItem key={item.title}>
+                <SidebarMenuButton
+                  render={<NavLink to={item.url} />}
+                  tooltip={item.title}
+                  isActive={location.pathname === item.url}
+                >
+                  <item.icon className="size-4" />
+                  <span>{item.title}</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            ))}
+          </SidebarMenu>
+        </SidebarGroupContent>
       </SidebarGroup>
 
       {/* FUTURE FEATURES */}

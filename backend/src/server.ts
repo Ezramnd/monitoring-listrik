@@ -29,6 +29,8 @@ import {
 
 import {
   invalidatePM2120AlertSettingsCache,
+  startTelegramBot,
+  stopTelegramBot,
 } from "./services/telegramService.js";
 
 import {
@@ -69,6 +71,13 @@ import {
   PM2120_EXPORT_FIELD_COLUMNS,
   type PM2120ExportField,
   savePM2120TelemetryBatch,
+  getPM2120DeviceIds,
+  getPM2120AlertEvents,
+  getPM2120AlertSummary,
+  acknowledgePM2120AlertEvent,
+  recordPM2120AlertSettingChanges,
+  type PM2120AlertEventStatus,
+  type PM2120AlertEventType,
 
   getPM2120AlertSettings,
   savePM2120AlertSettings,
@@ -338,6 +347,9 @@ const httpServer = createServer(app);
 const io = createSocketServer(httpServer);
 
 const mqttClient = startMqttClient(io);
+
+// Telegram command polling, scheduled telemetry, and daily reports.
+startTelegramBot();
 
 
 /* ==========================================================
@@ -1572,6 +1584,153 @@ app.get("/api/pm2120", (_req, res) => {
 
 
 // ==========================================================
+// PM2120 ALERT EVENTS API
+// ==========================================================
+
+app.get("/api/pm2120/devices", async (_req, res) => {
+  try {
+    const [storedIds] = await Promise.all([getPM2120DeviceIds()]);
+    const liveIds = getAllPM2120Data().map((item) => item.telemetry.deviceId);
+    const devices = [...new Set([...storedIds, ...liveIds])].sort();
+    res.json({ devices });
+  } catch (error) {
+    console.error("[API] Failed to discover PM2120 devices:", error);
+    res.status(500).json({ message: "Failed to retrieve PM2120 devices" });
+  }
+});
+
+app.get("/api/pm2120/alerts", async (req, res) => {
+  try {
+    const rawStatus = typeof req.query.status === "string"
+      ? req.query.status
+      : "";
+    const rawType = typeof req.query.type === "string"
+      ? req.query.type
+      : "";
+
+    const allowedStatuses = new Set<PM2120AlertEventStatus>([
+      "ACTIVE",
+      "ACKNOWLEDGED",
+      "RESOLVED",
+      "INFO",
+    ]);
+    const allowedTypes = new Set<PM2120AlertEventType>([
+      "ALARM",
+      "SETTING_CHANGE",
+    ]);
+
+    if (rawStatus && rawStatus !== "ALL" && !allowedStatuses.has(rawStatus as PM2120AlertEventStatus)) {
+      res.status(400).json({ message: "Invalid alert status filter" });
+      return;
+    }
+    if (rawType && rawType !== "ALL" && !allowedTypes.has(rawType as PM2120AlertEventType)) {
+      res.status(400).json({ message: "Invalid alert type filter" });
+      return;
+    }
+
+    const page = Number(req.query.page ?? 1);
+    const pageSize = Number(req.query.pageSize ?? 20);
+    if (
+      !Number.isInteger(page) || page < 1 ||
+      !Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100
+    ) {
+      res.status(400).json({ message: "Invalid alert pagination" });
+      return;
+    }
+
+    const rawFrom = typeof req.query.from === "string" ? req.query.from : "";
+    const rawTo = typeof req.query.to === "string" ? req.query.to : "";
+    const fromWib = rawFrom ? parseWibDateTimeInput(rawFrom) : null;
+    const toWib = rawTo ? parseWibDateTimeInput(rawTo) : null;
+
+    if ((rawFrom && !fromWib) || (rawTo && !toWib)) {
+      res.status(400).json({ message: "Invalid WIB date/time filter" });
+      return;
+    }
+    if (Boolean(rawFrom) !== Boolean(rawTo)) {
+      res.status(400).json({ message: "Both start and end date filters are required" });
+      return;
+    }
+    if (fromWib && toWib && fromWib > toWib) {
+      res.status(400).json({ message: "Start date must be before end date" });
+      return;
+    }
+
+    const deviceId = typeof req.query.deviceId === "string"
+      ? req.query.deviceId.trim()
+      : "";
+    const search = typeof req.query.search === "string"
+      ? req.query.search.trim().slice(0, 100)
+      : "";
+
+    const filters = {
+      deviceId: deviceId || undefined,
+      status: rawStatus && rawStatus !== "ALL"
+        ? rawStatus as PM2120AlertEventStatus
+        : undefined,
+      eventType: rawType && rawType !== "ALL"
+        ? rawType as PM2120AlertEventType
+        : undefined,
+      search: search || undefined,
+      fromWib: fromWib ?? undefined,
+      toWib: toWib ?? undefined,
+      page,
+      pageSize,
+    };
+
+    const [result, summary] = await Promise.all([
+      getPM2120AlertEvents(filters),
+      getPM2120AlertSummary(deviceId || undefined),
+    ]);
+
+    res.json({
+      data: result.data,
+      summary,
+      page,
+      pageSize,
+      total: result.total,
+      totalPages: Math.ceil(result.total / pageSize),
+    });
+  } catch (error) {
+    console.error("[API] Failed to retrieve PM2120 alerts:", error);
+    res.status(500).json({ message: "Failed to retrieve PM2120 alert events" });
+  }
+});
+
+app.post("/api/pm2120/alerts/:eventId/acknowledge", async (req, res) => {
+  try {
+    const eventId = Number(req.params.eventId);
+    if (!Number.isSafeInteger(eventId) || eventId <= 0) {
+      res.status(400).json({ message: "Invalid alert event ID" });
+      return;
+    }
+
+    const acknowledgedBy = typeof req.body?.acknowledgedBy === "string"
+      ? req.body.acknowledgedBy.trim().slice(0, 100)
+      : "Operator";
+
+    const event = await acknowledgePM2120AlertEvent(
+      eventId,
+      acknowledgedBy || "Operator",
+    );
+
+    if (!event) {
+      res.status(409).json({
+        message: "Alert is no longer active or has already been acknowledged",
+      });
+      return;
+    }
+
+    io.emit("pm2120:alert:changed", event);
+    res.json({ message: "Alert acknowledged", event });
+  } catch (error) {
+    console.error("[API] Failed to acknowledge PM2120 alert:", error);
+    res.status(500).json({ message: "Failed to acknowledge alert" });
+  }
+});
+
+
+// ==========================================================
 // PM2120 ALERT SETTINGS API
 // ==========================================================
 
@@ -1862,9 +2021,53 @@ app.put(
 
       };
 
+      const previous = await getPM2120AlertSettings(deviceId);
+      const fallbackVoltageMin = env.pm2120VoltageMin ?? 200;
+      const fallbackVoltageMax = env.pm2120VoltageMax ?? 240;
+      const previousValues = {
+        voltageMin: previous?.voltageMin ?? fallbackVoltageMin,
+        voltageMax: previous?.voltageMax ?? fallbackVoltageMax,
+        voltageLLMin: previous?.voltageLLMin ??
+          Number((fallbackVoltageMin * Math.sqrt(3)).toFixed(2)),
+        voltageLLMax: previous?.voltageLLMax ??
+          Number((fallbackVoltageMax * Math.sqrt(3)).toFixed(2)),
+        currentMin: previous?.currentMin ?? 0,
+        currentMax: previous?.currentMax ?? env.pm2120CurrentMax ?? 20,
+        energyTariffPerKwh: previous?.energyTariffPerKwh ?? null,
+        truePowerFactorMin: previous?.truePowerFactorMin ?? env.pm2120PowerFactorMin ?? 0.5,
+      };
+
       const saved =
         await savePM2120AlertSettings(settings);
 
+      const settingChanges = [
+        { parameterKey: "voltage_min", parameterLabel: "Minimum Voltage L-N", previousValue: previousValues.voltageMin, newValue: voltageMin, unit: "V" },
+        { parameterKey: "voltage_max", parameterLabel: "Maximum Voltage L-N", previousValue: previousValues.voltageMax, newValue: voltageMax, unit: "V" },
+        { parameterKey: "voltage_ll_min", parameterLabel: "Minimum Voltage L-L", previousValue: previousValues.voltageLLMin, newValue: voltageLLMin, unit: "V" },
+        { parameterKey: "voltage_ll_max", parameterLabel: "Maximum Voltage L-L", previousValue: previousValues.voltageLLMax, newValue: voltageLLMax, unit: "V" },
+        { parameterKey: "current_min", parameterLabel: "Minimum Current", previousValue: previousValues.currentMin, newValue: currentMin, unit: "A" },
+        { parameterKey: "current_max", parameterLabel: "Maximum Current", previousValue: previousValues.currentMax, newValue: currentMax, unit: "A" },
+        { parameterKey: "energy_tariff_per_kwh", parameterLabel: "Tarif Energi PLN", previousValue: previousValues.energyTariffPerKwh, newValue: energyTariffPerKwh, unit: "Rp/kWh" },
+        { parameterKey: "true_pf_min", parameterLabel: "Minimum True Power Factor", previousValue: previousValues.truePowerFactorMin, newValue: truePowerFactorMin, unit: "PF" },
+      ].filter((change) =>
+        change.previousValue === null ||
+        Math.abs(change.previousValue - change.newValue) > 0.0000001
+      );
+
+      if (settingChanges.length > 0) {
+        try {
+          const events = await recordPM2120AlertSettingChanges(
+            deviceId,
+            settingChanges,
+            getCurrentWIBTimestamp(),
+          );
+          for (const event of events) {
+            io.emit("pm2120:alert:changed", event);
+          }
+        } catch (error) {
+          console.error("[PM2120 ALERT] Failed to record setting changes:", error);
+        }
+      }
 
       // ======================================
       // INVALIDATE TELEGRAM CACHE
@@ -2546,6 +2749,7 @@ httpServer.listen(env.port, "0.0.0.0", () => {
 function shutdown() {
   console.log("[SYSTEM] Shutting down...");
 
+  stopTelegramBot();
   mqttClient.end(true);
 
   io.close();

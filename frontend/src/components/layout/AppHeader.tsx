@@ -1,10 +1,10 @@
-import { Bell, Clock3 } from "lucide-react";
+import { Clock3 } from "lucide-react";
 
 import { useLocation } from "react-router-dom";
 
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
-import { Button } from "@/components/ui/button";
+import { NotificationBell } from "@/components/notifications/NotificationBell";
 
 const pageInformation: Record<
   string,
@@ -34,6 +34,10 @@ const pageInformation: Record<
   "/device-management": {
     title: "Device Management",
     description: "ESP32 Firmware OTA and Wireless File Upload",
+  },
+  "/alerts": {
+    title: "Alerts",
+    description: "PM2120 Alarm Events and Configuration History",
   },
 };
 
@@ -74,13 +78,7 @@ export function AppHeader() {
           </span>
         </div>
 
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Notifications"
-        >
-          <Bell className="size-5" />
-        </Button>
+        <NotificationBell />
       </div>
     </header>
   );

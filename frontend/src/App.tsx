@@ -14,6 +14,7 @@ import PM2120Page from "@/pages/PM2120Page";
 
 import RemoteSerialPage from "@/pages/RemoteSerialPage";
 import DeviceManagementPage from "@/pages/DeviceManagementPage";
+import AlertsPage from "@/pages/AlertsPage";
 
 function App() {
   return (
@@ -50,6 +51,10 @@ function App() {
           <Route
             path="/device-management"
             element={<DeviceManagementPage />}
+          />
+          <Route
+            path="/alerts"
+            element={<AlertsPage />}
           />
           <Route
             path="*"

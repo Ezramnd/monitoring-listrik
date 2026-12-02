@@ -556,7 +556,9 @@ export function startMqttClient(io: Server) {
         io.emit("pm2120:update", stored);
 
         // Only fresh measurements trigger realtime Telegram analysis.
-        void notifyPM2120Telemetry(data);
+        void notifyPM2120Telemetry(data, (event) => {
+          io.emit("pm2120:alert:changed", event);
+        });
       } else {
         console.warn(
           `[PM2120] History-only telemetry; not broadcast to dashboard. ` +

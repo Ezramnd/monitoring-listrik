@@ -1,4 +1,4 @@
-import type { RowDataPacket } from "mysql2";
+import type { ResultSetHeader, RowDataPacket } from "mysql2";
 
 import { pool } from "../config/database.js";
 
@@ -421,6 +421,336 @@ export async function getPM2120EnergyBaseline(
     rows[0].active_energy_total
   );
 
+}
+
+
+// ==========================================================
+// PM2120 DEVICE DISCOVERY
+// ==========================================================
+
+export async function getPM2120DeviceIds(): Promise<string[]> {
+  const [rows] = await pool.execute<
+    (RowDataPacket & { device_id: string })[]
+  >(
+    `
+    SELECT DISTINCT device_id
+    FROM pm2120_telemetry
+    WHERE device_id IS NOT NULL AND device_id <> ''
+    ORDER BY device_id ASC
+    `
+  );
+
+  return rows.map((row) => String(row.device_id));
+}
+
+
+// ==========================================================
+// PM2120 ENERGY SUMMARY
+// Energy is calculated from the cumulative active-energy
+// register. Period boundaries use WIB and an exclusive end.
+// ==========================================================
+
+export interface PM2120EnergySummary {
+  baselineKwh: number | null;
+  latestKwh: number | null;
+  consumedKwh: number | null;
+  baselineAt: string | null;
+  latestAt: string | null;
+  recordCount: number;
+  partialBaseline: boolean;
+  meterResetDetected: boolean;
+}
+
+interface PM2120EnergyReadingRow extends RowDataPacket {
+  active_energy_total: string | number | null;
+  measured_at: string;
+}
+
+interface PM2120EnergyCountRow extends RowDataPacket {
+  total: number | string;
+}
+
+function mapEnergyReading(
+  row: PM2120EnergyReadingRow | undefined
+): { kwh: number; measuredAt: string } | null {
+  if (!row || row.active_energy_total === null) return null;
+
+  const kwh = Number(row.active_energy_total);
+  if (!Number.isFinite(kwh)) return null;
+
+  return {
+    kwh,
+    measuredAt: String(row.measured_at),
+  };
+}
+
+/**
+ * Without a date range, compares the first and latest stored meter
+ * registers. With a range, compares the last register before the
+ * range against the last register inside it. If no pre-period
+ * baseline exists, the first in-range sample is used and flagged
+ * as partial so the caller can disclose the limitation.
+ * `toWibExclusive` is exclusive (normally next-day 00:00 WIB).
+ */
+export async function getPM2120EnergySummary(
+  deviceId: string,
+  fromWib?: string,
+  toWibExclusive?: string
+): Promise<PM2120EnergySummary> {
+  if (Boolean(fromWib) !== Boolean(toWibExclusive)) {
+    throw new Error("Both energy period boundaries must be supplied");
+  }
+
+  let baselineRow: PM2120EnergyReadingRow | undefined;
+  let latestRow: PM2120EnergyReadingRow | undefined;
+  let recordCount = 0;
+  let partialBaseline = false;
+  const isOverallSummary = !fromWib || !toWibExclusive;
+
+  if (isOverallSummary) {
+    const [firstRows] = await pool.execute<PM2120EnergyReadingRow[]>(
+      `
+      SELECT active_energy_total, measured_at
+      FROM pm2120_telemetry
+      WHERE device_id = ? AND active_energy_total IS NOT NULL
+      ORDER BY measured_at ASC, id ASC
+      LIMIT 1
+      `,
+      [deviceId]
+    );
+
+    const [lastRows] = await pool.execute<PM2120EnergyReadingRow[]>(
+      `
+      SELECT active_energy_total, measured_at
+      FROM pm2120_telemetry
+      WHERE device_id = ? AND active_energy_total IS NOT NULL
+      ORDER BY measured_at DESC, id DESC
+      LIMIT 1
+      `,
+      [deviceId]
+    );
+
+    const [countRows] = await pool.execute<PM2120EnergyCountRow[]>(
+      `
+      SELECT COUNT(*) AS total
+      FROM pm2120_telemetry
+      WHERE device_id = ? AND active_energy_total IS NOT NULL
+      `,
+      [deviceId]
+    );
+
+    baselineRow = firstRows[0];
+    latestRow = lastRows[0];
+    recordCount = Number(countRows[0]?.total ?? 0);
+  } else {
+    const [baselineRows] = await pool.execute<PM2120EnergyReadingRow[]>(
+      `
+      SELECT active_energy_total, measured_at
+      FROM pm2120_telemetry
+      WHERE device_id = ?
+        AND measured_at < ?
+        AND active_energy_total IS NOT NULL
+      ORDER BY measured_at DESC, id DESC
+      LIMIT 1
+      `,
+      [deviceId, fromWib]
+    );
+
+    const [firstInRangeRows] = await pool.execute<PM2120EnergyReadingRow[]>(
+      `
+      SELECT active_energy_total, measured_at
+      FROM pm2120_telemetry
+      WHERE device_id = ?
+        AND measured_at >= ?
+        AND measured_at < ?
+        AND active_energy_total IS NOT NULL
+      ORDER BY measured_at ASC, id ASC
+      LIMIT 1
+      `,
+      [deviceId, fromWib, toWibExclusive]
+    );
+
+    const [lastInRangeRows] = await pool.execute<PM2120EnergyReadingRow[]>(
+      `
+      SELECT active_energy_total, measured_at
+      FROM pm2120_telemetry
+      WHERE device_id = ?
+        AND measured_at >= ?
+        AND measured_at < ?
+        AND active_energy_total IS NOT NULL
+      ORDER BY measured_at DESC, id DESC
+      LIMIT 1
+      `,
+      [deviceId, fromWib, toWibExclusive]
+    );
+
+    const [countRows] = await pool.execute<PM2120EnergyCountRow[]>(
+      `
+      SELECT COUNT(*) AS total
+      FROM pm2120_telemetry
+      WHERE device_id = ?
+        AND measured_at >= ?
+        AND measured_at < ?
+        AND active_energy_total IS NOT NULL
+      `,
+      [deviceId, fromWib, toWibExclusive]
+    );
+
+    baselineRow = baselineRows[0] ?? firstInRangeRows[0];
+    latestRow = lastInRangeRows[0];
+    recordCount = Number(countRows[0]?.total ?? 0);
+    partialBaseline = baselineRows.length === 0 && firstInRangeRows.length > 0;
+  }
+
+  const baseline = mapEnergyReading(baselineRow);
+  const latest = mapEnergyReading(latestRow);
+
+  let consumedKwh: number | null = null;
+  let meterResetDetected = false;
+
+  if (baseline && latest) {
+    const delta = latest.kwh - baseline.kwh;
+    if (delta < -0.00001) {
+      meterResetDetected = true;
+    } else if (isOverallSummary ? recordCount >= 2 : (!partialBaseline || recordCount >= 2)) {
+      consumedKwh = Math.max(0, delta);
+    }
+  }
+
+  return {
+    baselineKwh: baseline?.kwh ?? null,
+    latestKwh: latest?.kwh ?? null,
+    consumedKwh,
+    baselineAt: baseline?.measuredAt ?? null,
+    latestAt: latest?.measuredAt ?? null,
+    recordCount,
+    partialBaseline,
+    meterResetDetected,
+  };
+}
+
+
+// ==========================================================
+// TELEGRAM BOT PERSISTENT SETTINGS
+// The table is created lazily by the Telegram service at startup.
+// ==========================================================
+
+export interface TelegramBotSettings {
+  autoDataEnabled: boolean;
+  autoDataIntervalSeconds: number | null;
+  autoDataDeviceId: string | null;
+  dailyReportEnabled: boolean;
+  dailyReportLastSentDate: string | null;
+  telegramUpdateOffset: number;
+}
+
+export async function ensureTelegramBotSettingsTable(): Promise<void> {
+  await pool.execute(`
+    CREATE TABLE IF NOT EXISTS telegram_bot_settings (
+      id TINYINT UNSIGNED NOT NULL,
+      auto_data_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      auto_data_interval_seconds SMALLINT UNSIGNED DEFAULT NULL,
+      auto_data_device_id VARCHAR(50) DEFAULT NULL,
+      daily_report_enabled TINYINT(1) NOT NULL DEFAULT 0,
+      daily_report_last_sent_date DATE DEFAULT NULL,
+      telegram_update_offset BIGINT UNSIGNED NOT NULL DEFAULT 0,
+      updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `);
+
+  await pool.execute(
+    `INSERT IGNORE INTO telegram_bot_settings (id) VALUES (1)`
+  );
+}
+
+export async function getTelegramBotSettings(): Promise<TelegramBotSettings> {
+  interface TelegramBotSettingsRow extends RowDataPacket {
+    auto_data_enabled: number | string;
+    auto_data_interval_seconds: number | string | null;
+    auto_data_device_id: string | null;
+    daily_report_enabled: number | string;
+    daily_report_last_sent_date: string | null;
+    telegram_update_offset: number | string;
+  }
+
+  const [rows] = await pool.execute<TelegramBotSettingsRow[]>(
+    `
+    SELECT
+      auto_data_enabled,
+      auto_data_interval_seconds,
+      auto_data_device_id,
+      daily_report_enabled,
+      daily_report_last_sent_date,
+      telegram_update_offset
+    FROM telegram_bot_settings
+    WHERE id = 1
+    LIMIT 1
+    `
+  );
+
+  const row = rows[0];
+  return {
+    autoDataEnabled: Number(row?.auto_data_enabled ?? 0) === 1,
+    autoDataIntervalSeconds:
+      row?.auto_data_interval_seconds === null || row?.auto_data_interval_seconds === undefined
+        ? null
+        : Number(row.auto_data_interval_seconds),
+    autoDataDeviceId: row?.auto_data_device_id ?? null,
+    dailyReportEnabled: Number(row?.daily_report_enabled ?? 0) === 1,
+    dailyReportLastSentDate: row?.daily_report_last_sent_date
+      ? String(row.daily_report_last_sent_date).slice(0, 10)
+      : null,
+    telegramUpdateOffset: Number(row?.telegram_update_offset ?? 0),
+  };
+}
+
+export async function saveTelegramBotSettings(
+  settings: TelegramBotSettings
+): Promise<void> {
+  await pool.execute(
+    `
+    INSERT INTO telegram_bot_settings (
+      id,
+      auto_data_enabled,
+      auto_data_interval_seconds,
+      auto_data_device_id,
+      daily_report_enabled,
+      daily_report_last_sent_date,
+      telegram_update_offset
+    )
+    VALUES (1, ?, ?, ?, ?, ?, ?)
+    ON DUPLICATE KEY UPDATE
+      auto_data_enabled = VALUES(auto_data_enabled),
+      auto_data_interval_seconds = VALUES(auto_data_interval_seconds),
+      auto_data_device_id = VALUES(auto_data_device_id),
+      daily_report_enabled = VALUES(daily_report_enabled),
+      daily_report_last_sent_date = VALUES(daily_report_last_sent_date),
+      telegram_update_offset = VALUES(telegram_update_offset)
+    `,
+    [
+      settings.autoDataEnabled ? 1 : 0,
+      settings.autoDataIntervalSeconds,
+      settings.autoDataDeviceId,
+      settings.dailyReportEnabled ? 1 : 0,
+      settings.dailyReportLastSentDate,
+      settings.telegramUpdateOffset,
+    ]
+  );
+}
+
+export async function markTelegramDailyReportSent(
+  dateWib: string
+): Promise<void> {
+  await pool.execute(
+    `
+    UPDATE telegram_bot_settings
+    SET daily_report_last_sent_date = ?
+    WHERE id = 1
+    `,
+    [dateWib]
+  );
 }
 
 
@@ -1364,4 +1694,561 @@ export async function getPM2120Trend(
       sampleCount: Number(row.sample_count),
     })),
   };
+}
+
+
+// ==========================================================
+// PM2120 ALERT EVENT HISTORY
+// Persists alarm lifecycle and threshold/tariff changes.
+// ==========================================================
+
+export type PM2120AlertEventStatus =
+  | "ACTIVE"
+  | "ACKNOWLEDGED"
+  | "RESOLVED"
+  | "INFO";
+
+export type PM2120AlertEventType =
+  | "ALARM"
+  | "SETTING_CHANGE";
+
+export interface PM2120AlertEvent {
+  id: number;
+  deviceId: string;
+  eventType: PM2120AlertEventType;
+  alertKey: string | null;
+  parameterKey: string;
+  parameterLabel: string;
+  phaseLabel: string | null;
+  condition: "LOW" | "HIGH" | "CHANGED";
+  actualValue: number | null;
+  thresholdValue: number | null;
+  previousValue: number | null;
+  newValue: number | null;
+  unit: string | null;
+  message: string;
+  status: PM2120AlertEventStatus;
+  startedAt: string;
+  lastSeenAt: string;
+  acknowledgedAt: string | null;
+  acknowledgedBy: string | null;
+  resolvedAt: string | null;
+  durationSeconds: number;
+}
+
+interface PM2120AlertEventRow extends RowDataPacket {
+  id: number;
+  device_id: string;
+  event_type: PM2120AlertEventType;
+  alert_key: string | null;
+  parameter_key: string;
+  parameter_label: string;
+  phase_label: string | null;
+  condition_type: "LOW" | "HIGH" | "CHANGED";
+  actual_value: string | number | null;
+  threshold_value: string | number | null;
+  previous_value: string | number | null;
+  new_value: string | number | null;
+  unit: string | null;
+  message: string;
+  status: PM2120AlertEventStatus;
+  started_at: string;
+  last_seen_at: string;
+  acknowledged_at: string | null;
+  acknowledged_by: string | null;
+  resolved_at: string | null;
+  duration_seconds: number | string;
+}
+
+let alertEventsTablePromise: Promise<void> | null = null;
+
+export async function ensurePM2120AlertEventsTable(): Promise<void> {
+  if (!alertEventsTablePromise) {
+    alertEventsTablePromise = pool.execute(`
+      CREATE TABLE IF NOT EXISTS pm2120_alert_events (
+        id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+        device_id VARCHAR(50) NOT NULL,
+        event_type ENUM('ALARM', 'SETTING_CHANGE') NOT NULL DEFAULT 'ALARM',
+        alert_key VARCHAR(160) DEFAULT NULL,
+        parameter_key VARCHAR(80) NOT NULL,
+        parameter_label VARCHAR(120) NOT NULL,
+        phase_label VARCHAR(40) DEFAULT NULL,
+        condition_type ENUM('LOW', 'HIGH', 'CHANGED') NOT NULL,
+        actual_value DECIMAL(20, 6) DEFAULT NULL,
+        threshold_value DECIMAL(20, 6) DEFAULT NULL,
+        previous_value DECIMAL(20, 6) DEFAULT NULL,
+        new_value DECIMAL(20, 6) DEFAULT NULL,
+        unit VARCHAR(20) DEFAULT NULL,
+        message VARCHAR(500) NOT NULL,
+        status ENUM('ACTIVE', 'ACKNOWLEDGED', 'RESOLVED', 'INFO') NOT NULL DEFAULT 'ACTIVE',
+        started_at DATETIME(3) NOT NULL,
+        last_seen_at DATETIME(3) NOT NULL,
+        acknowledged_at DATETIME(3) DEFAULT NULL,
+        acknowledged_by VARCHAR(100) DEFAULT NULL,
+        resolved_at DATETIME(3) DEFAULT NULL,
+        created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+        updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
+          ON UPDATE CURRENT_TIMESTAMP(3),
+        PRIMARY KEY (id),
+        KEY idx_pm2120_alert_device_status (device_id, status, started_at),
+        KEY idx_pm2120_alert_started (started_at),
+        KEY idx_pm2120_alert_type (event_type, status),
+        KEY idx_pm2120_alert_key (device_id, alert_key, status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `).then(() => undefined).catch((error: unknown) => {
+      alertEventsTablePromise = null;
+      throw error;
+    });
+  }
+
+  await alertEventsTablePromise;
+}
+
+function alertDateToWib(value: string): string {
+  if (value.includes("T")) return toMySQLDate(value);
+  return value;
+}
+
+function mapPM2120AlertEvent(row: PM2120AlertEventRow): PM2120AlertEvent {
+  const toNumber = (value: string | number | null): number | null => {
+    if (value === null || value === undefined) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+  const toWibIso = (value: string | null): string | null =>
+    value ? `${String(value).replace(" ", "T").replace(/Z$/, "")}+07:00` : null;
+
+  return {
+    id: Number(row.id),
+    deviceId: row.device_id,
+    eventType: row.event_type,
+    alertKey: row.alert_key,
+    parameterKey: row.parameter_key,
+    parameterLabel: row.parameter_label,
+    phaseLabel: row.phase_label,
+    condition: row.condition_type,
+    actualValue: toNumber(row.actual_value),
+    thresholdValue: toNumber(row.threshold_value),
+    previousValue: toNumber(row.previous_value),
+    newValue: toNumber(row.new_value),
+    unit: row.unit,
+    message: row.message,
+    status: row.status,
+    startedAt: toWibIso(row.started_at) ?? "",
+    lastSeenAt: toWibIso(row.last_seen_at) ?? "",
+    acknowledgedAt: toWibIso(row.acknowledged_at),
+    acknowledgedBy: row.acknowledged_by,
+    resolvedAt: toWibIso(row.resolved_at),
+    durationSeconds: Math.max(0, Number(row.duration_seconds ?? 0)),
+  };
+}
+
+export interface PM2120AlertTransitionInput {
+  deviceId: string;
+  alertKey: string;
+  parameterKey: string;
+  parameterLabel: string;
+  phaseLabel: string;
+  condition: "LOW" | "HIGH";
+  actualValue: number;
+  thresholdValue: number;
+  unit: string;
+  message: string;
+  active: boolean;
+  timestamp: string;
+}
+
+export async function getOpenPM2120AlertEvents(
+  deviceId: string
+): Promise<Array<{ alertKey: string; status: "ACTIVE" | "ACKNOWLEDGED" }>> {
+  await ensurePM2120AlertEventsTable();
+  const [rows] = await pool.execute<
+    (RowDataPacket & { alert_key: string; status: "ACTIVE" | "ACKNOWLEDGED" })[]
+  >(
+    `
+    SELECT alert_key, status
+    FROM pm2120_alert_events
+    WHERE device_id = ?
+      AND event_type = 'ALARM'
+      AND status IN ('ACTIVE', 'ACKNOWLEDGED')
+      AND alert_key IS NOT NULL
+    `,
+    [deviceId]
+  );
+  return rows.map((row) => ({
+    alertKey: row.alert_key,
+    status: row.status,
+  }));
+}
+
+export async function recordPM2120AlertTransition(
+  input: PM2120AlertTransitionInput
+): Promise<PM2120AlertEvent | null> {
+  await ensurePM2120AlertEventsTable();
+  const timestamp = alertDateToWib(input.timestamp);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [openRows] = await connection.execute<PM2120AlertEventRow[]>(
+      `
+      SELECT
+        id, device_id, event_type, alert_key, parameter_key,
+        parameter_label, phase_label, condition_type, actual_value,
+        threshold_value, previous_value, new_value, unit, message,
+        status, started_at, last_seen_at, acknowledged_at,
+        acknowledged_by, resolved_at,
+        CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
+      FROM pm2120_alert_events
+      WHERE device_id = ?
+        AND alert_key = ?
+        AND event_type = 'ALARM'
+        AND status IN ('ACTIVE', 'ACKNOWLEDGED')
+      ORDER BY id DESC
+      LIMIT 1
+      FOR UPDATE
+      `,
+      [input.deviceId, input.alertKey]
+    );
+
+    const existing = openRows[0];
+    let eventId: number | null = existing ? Number(existing.id) : null;
+
+    if (input.active) {
+      if (existing) {
+        await connection.execute(
+          `
+          UPDATE pm2120_alert_events
+          SET actual_value = ?,
+              threshold_value = ?,
+              message = ?,
+              last_seen_at = ?
+          WHERE id = ?
+          `,
+          [
+            input.actualValue,
+            input.thresholdValue,
+            input.message,
+            timestamp,
+            eventId,
+          ]
+        );
+      } else {
+        const [insertResult] = await connection.execute<ResultSetHeader>(
+          `
+          INSERT INTO pm2120_alert_events (
+            device_id, event_type, alert_key, parameter_key,
+            parameter_label, phase_label, condition_type,
+            actual_value, threshold_value, unit, message, status,
+            started_at, last_seen_at
+          )
+          VALUES (?, 'ALARM', ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', ?, ?)
+          `,
+          [
+            input.deviceId,
+            input.alertKey,
+            input.parameterKey,
+            input.parameterLabel,
+            input.phaseLabel,
+            input.condition,
+            input.actualValue,
+            input.thresholdValue,
+            input.unit,
+            input.message,
+            timestamp,
+            timestamp,
+          ]
+        );
+        eventId = Number(insertResult.insertId);
+      }
+    } else if (existing) {
+      await connection.execute(
+        `
+        UPDATE pm2120_alert_events
+        SET last_seen_at = ?,
+            resolved_at = ?,
+            status = 'RESOLVED'
+        WHERE id = ?
+        `,
+        [
+          timestamp,
+          timestamp,
+          eventId,
+        ]
+      );
+    }
+
+    if (eventId === null) {
+      await connection.commit();
+      return null;
+    }
+
+    const [eventRows] = await connection.execute<PM2120AlertEventRow[]>(
+      `
+      SELECT
+        id, device_id, event_type, alert_key, parameter_key,
+        parameter_label, phase_label, condition_type, actual_value,
+        threshold_value, previous_value, new_value, unit, message,
+        status, started_at, last_seen_at, acknowledged_at,
+        acknowledged_by, resolved_at,
+        CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
+      FROM pm2120_alert_events
+      WHERE id = ?
+      LIMIT 1
+      `,
+      [eventId]
+    );
+
+    await connection.commit();
+    return eventRows[0] ? mapPM2120AlertEvent(eventRows[0]) : null;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export interface PM2120AlertSettingChangeInput {
+  parameterKey: string;
+  parameterLabel: string;
+  previousValue: number | null;
+  newValue: number;
+  unit: string;
+}
+
+export async function recordPM2120AlertSettingChanges(
+  deviceId: string,
+  changes: PM2120AlertSettingChangeInput[],
+  timestamp: string
+): Promise<PM2120AlertEvent[]> {
+  if (changes.length === 0) return [];
+  await ensurePM2120AlertEventsTable();
+  const sqlTimestamp = alertDateToWib(timestamp);
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+    const ids: number[] = [];
+
+    for (const change of changes) {
+      const oldText = change.previousValue === null
+        ? "belum diatur"
+        : `${change.previousValue} ${change.unit}`;
+      const message = `${change.parameterLabel} diubah dari ${oldText} menjadi ${change.newValue} ${change.unit}`;
+
+      const [result] = await connection.execute<ResultSetHeader>(
+        `
+        INSERT INTO pm2120_alert_events (
+          device_id, event_type, parameter_key, parameter_label,
+          condition_type, previous_value, new_value, unit, message,
+          status, started_at, last_seen_at
+        )
+        VALUES (?, 'SETTING_CHANGE', ?, ?, 'CHANGED', ?, ?, ?, ?, 'INFO', ?, ?)
+        `,
+        [
+          deviceId,
+          change.parameterKey,
+          change.parameterLabel,
+          change.previousValue,
+          change.newValue,
+          change.unit,
+          message,
+          sqlTimestamp,
+          sqlTimestamp,
+        ]
+      );
+      ids.push(Number(result.insertId));
+    }
+
+    const placeholders = ids.map(() => "?").join(",");
+    const [rows] = await connection.execute<PM2120AlertEventRow[]>(
+      `
+      SELECT
+        id, device_id, event_type, alert_key, parameter_key,
+        parameter_label, phase_label, condition_type, actual_value,
+        threshold_value, previous_value, new_value, unit, message,
+        status, started_at, last_seen_at, acknowledged_at,
+        acknowledged_by, resolved_at,
+        0 AS duration_seconds
+      FROM pm2120_alert_events
+      WHERE id IN (${placeholders})
+      ORDER BY id ASC
+      `,
+      ids
+    );
+
+    await connection.commit();
+    return rows.map(mapPM2120AlertEvent);
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export interface PM2120AlertEventFilters {
+  deviceId?: string;
+  status?: PM2120AlertEventStatus;
+  eventType?: PM2120AlertEventType;
+  search?: string;
+  fromWib?: string;
+  toWib?: string;
+  page: number;
+  pageSize: number;
+}
+
+export async function getPM2120AlertEvents(
+  filters: PM2120AlertEventFilters
+): Promise<{ data: PM2120AlertEvent[]; total: number }> {
+  await ensurePM2120AlertEventsTable();
+
+  const where: string[] = ["1 = 1"];
+  const params: (string | number)[] = [];
+
+  if (filters.deviceId) {
+    where.push("device_id = ?");
+    params.push(filters.deviceId);
+  }
+  if (filters.status) {
+    where.push("status = ?");
+    params.push(filters.status);
+  }
+  if (filters.eventType) {
+    where.push("event_type = ?");
+    params.push(filters.eventType);
+  }
+  if (filters.fromWib) {
+    where.push("started_at >= ?");
+    params.push(alertDateToWib(filters.fromWib));
+  }
+  if (filters.toWib) {
+    where.push("started_at <= ?");
+    params.push(alertDateToWib(filters.toWib));
+  }
+  if (filters.search) {
+    where.push("(message LIKE ? OR parameter_label LIKE ? OR device_id LIKE ?)");
+    const term = `%${filters.search}%`;
+    params.push(term, term, term);
+  }
+
+  const whereSql = where.join(" AND ");
+  const safePage = Math.max(1, Math.trunc(filters.page));
+  const safePageSize = Math.min(100, Math.max(1, Math.trunc(filters.pageSize)));
+  const offset = (safePage - 1) * safePageSize;
+
+  const [countRows] = await pool.execute<
+    (RowDataPacket & { total: number | string })[]
+  >(
+    `SELECT COUNT(*) AS total FROM pm2120_alert_events WHERE ${whereSql}`,
+    params
+  );
+
+  const [rows] = await pool.execute<PM2120AlertEventRow[]>(
+    `
+    SELECT
+      id, device_id, event_type, alert_key, parameter_key,
+      parameter_label, phase_label, condition_type, actual_value,
+      threshold_value, previous_value, new_value, unit, message,
+      status, started_at, last_seen_at, acknowledged_at,
+      acknowledged_by, resolved_at,
+      CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
+    FROM pm2120_alert_events
+    WHERE ${whereSql}
+    ORDER BY started_at DESC, id DESC
+    LIMIT ? OFFSET ?
+    `,
+    [...params, safePageSize, offset]
+  );
+
+  return {
+    data: rows.map(mapPM2120AlertEvent),
+    total: Number(countRows[0]?.total ?? 0),
+  };
+}
+
+export interface PM2120AlertSummary {
+  total: number;
+  active: number;
+  acknowledged: number;
+  resolved: number;
+  settingChanges: number;
+}
+
+export async function getPM2120AlertSummary(
+  deviceId?: string
+): Promise<PM2120AlertSummary> {
+  await ensurePM2120AlertEventsTable();
+  const where = deviceId ? "WHERE device_id = ?" : "";
+  const params = deviceId ? [deviceId] : [];
+  const [rows] = await pool.execute<
+    (RowDataPacket & {
+      total: number | string;
+      active: number | string;
+      acknowledged: number | string;
+      resolved: number | string;
+      setting_changes: number | string;
+    })[]
+  >(
+    `
+    SELECT
+      COUNT(*) AS total,
+      COALESCE(SUM(status = 'ACTIVE'), 0) AS active,
+      COALESCE(SUM(status = 'ACKNOWLEDGED'), 0) AS acknowledged,
+      COALESCE(SUM(status = 'RESOLVED'), 0) AS resolved,
+      COALESCE(SUM(event_type = 'SETTING_CHANGE'), 0) AS setting_changes
+    FROM pm2120_alert_events
+    ${where}
+    `,
+    params
+  );
+  const row = rows[0];
+  return {
+    total: Number(row?.total ?? 0),
+    active: Number(row?.active ?? 0),
+    acknowledged: Number(row?.acknowledged ?? 0),
+    resolved: Number(row?.resolved ?? 0),
+    settingChanges: Number(row?.setting_changes ?? 0),
+  };
+}
+
+export async function acknowledgePM2120AlertEvent(
+  eventId: number,
+  acknowledgedBy: string
+): Promise<PM2120AlertEvent | null> {
+  await ensurePM2120AlertEventsTable();
+  const [result] = await pool.execute<ResultSetHeader>(
+    `
+    UPDATE pm2120_alert_events
+    SET status = 'ACKNOWLEDGED',
+        acknowledged_at = NOW(3),
+        acknowledged_by = ?
+    WHERE id = ?
+      AND event_type = 'ALARM'
+      AND status = 'ACTIVE'
+    `,
+    [acknowledgedBy.slice(0, 100), eventId]
+  );
+
+  if (result.affectedRows === 0) return null;
+
+  const [rows] = await pool.execute<PM2120AlertEventRow[]>(
+    `
+    SELECT
+      id, device_id, event_type, alert_key, parameter_key,
+      parameter_label, phase_label, condition_type, actual_value,
+      threshold_value, previous_value, new_value, unit, message,
+      status, started_at, last_seen_at, acknowledged_at,
+      acknowledged_by, resolved_at,
+      CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
+    FROM pm2120_alert_events
+    WHERE id = ?
+    LIMIT 1
+    `,
+    [eventId]
+  );
+
+  return rows[0] ? mapPM2120AlertEvent(rows[0]) : null;
 }
