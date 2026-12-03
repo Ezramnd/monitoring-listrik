@@ -8,9 +8,9 @@ node_modules/
 backend/.env
 backend/dist/
 backend/node_modules/
-.env
-.env.*
-!.env.example
+# .env
+# .env.*
+# !.env.example
 
 # Build output
 dist/
