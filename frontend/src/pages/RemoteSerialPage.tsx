@@ -22,6 +22,7 @@ import {
   API_URL,
   socket,
 } from "@/lib/socket";
+import { apiFetch } from "@/lib/api";
 
 
 // ==========================================================
@@ -182,7 +183,7 @@ export default function RemoteSerialPage() {
 
     try {
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_URL}/api/remote-serial/access`,
         {
           method: "POST",

@@ -4,6 +4,14 @@ import cors from "cors";
 import { createServer } from "node:http";
 
 import { env } from "./config/env.js";
+import authRoutes from "./routes/authRoutes.js";
+import adminRoutes from "./routes/adminRoutes.js";
+import { ensureAuthSchema } from "./services/authService.js";
+import {
+  requireAuth,
+  requireCsrf,
+  requireRole,
+} from "./middleware/authMiddleware.js";
 
 import {
   getAllMotorData,
@@ -108,10 +116,14 @@ const app = express();
 app.use(
   cors({
     origin: env.frontendUrl,
+    credentials: true,
   })
 );
 
 app.use(express.json());
+
+app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
 
 app.get("/api/health", (_req, res) => {
 
@@ -138,6 +150,9 @@ const remoteSerialAttempts = new Map<
 
 app.post(
   "/api/remote-serial/access",
+  requireAuth,
+  requireCsrf,
+  requireRole("admin", "technician"),
   (req, res) => {
 
     if (
@@ -448,17 +463,6 @@ function validDeviceId(deviceId: string): boolean {
 }
 
 
-function isAdminAuthorized(
-  req: express.Request
-): boolean {
-
-  return safeSecretCompare(
-    req.header("X-Device-Management-Key") ?? "",
-    env.deviceManagementAdminKey
-  );
-
-}
-
 
 function isDeviceAuthorized(
   req: express.Request
@@ -478,6 +482,9 @@ function isDeviceAuthorized(
 
 app.post(
   "/api/device-management/:deviceId/artifacts",
+  requireAuth,
+  requireCsrf,
+  requireRole("admin"),
 
   express.raw({
     type: "application/octet-stream",
@@ -487,15 +494,6 @@ app.post(
   async (req, res) => {
 
     try {
-
-      if (!isAdminAuthorized(req)) {
-
-        res.status(401).json({
-          message: "Unauthorized administrator",
-        });
-
-        return;
-      }
 
       const deviceId = String(req.params.deviceId);
 
@@ -713,19 +711,13 @@ app.post(
 
 app.post(
   "/api/device-management/:deviceId/jobs",
+  requireAuth,
+  requireCsrf,
+  requireRole("admin"),
 
   async (req, res) => {
 
     try {
-
-      if (!isAdminAuthorized(req)) {
-
-        res.status(401).json({
-          message: "Unauthorized administrator",
-        });
-
-        return;
-      }
 
       const deviceId = String(req.params.deviceId);
 
@@ -1184,17 +1176,10 @@ app.post(
 
 app.get(
   "/api/device-management/:deviceId/status",
+  requireAuth,
+  requireRole("admin", "technician"),
 
   (req, res) => {
-
-    if (!isAdminAuthorized(req)) {
-
-      res.status(401).json({
-        message: "Unauthorized administrator",
-      });
-
-      return;
-    }
 
     const deviceId = String(req.params.deviceId);
 
@@ -1697,7 +1682,12 @@ app.get("/api/pm2120/alerts", async (req, res) => {
   }
 });
 
-app.post("/api/pm2120/alerts/:eventId/acknowledge", async (req, res) => {
+app.post(
+  "/api/pm2120/alerts/:eventId/acknowledge",
+  requireAuth,
+  requireCsrf,
+  requireRole("admin", "technician"),
+  async (req, res) => {
   try {
     const eventId = Number(req.params.eventId);
     if (!Number.isSafeInteger(eventId) || eventId <= 0) {
@@ -1705,18 +1695,17 @@ app.post("/api/pm2120/alerts/:eventId/acknowledge", async (req, res) => {
       return;
     }
 
-    const acknowledgedBy = typeof req.body?.acknowledgedBy === "string"
-      ? req.body.acknowledgedBy.trim().slice(0, 100)
-      : "Operator";
+    const actor = res.locals.authUser as { username: string; displayName: string };
+    const acknowledgedBy = actor.displayName || actor.username;
 
     const event = await acknowledgePM2120AlertEvent(
       eventId,
-      acknowledgedBy || "Operator",
+      acknowledgedBy,
     );
 
     if (!event) {
       res.status(409).json({
-        message: "Alert is no longer active or has already been acknowledged",
+        message: "Alert sudah diakui atau tidak memenuhi syarat untuk diakui.",
       });
       return;
     }
@@ -1829,6 +1818,9 @@ app.get(
 
 app.put(
   "/api/pm2120/:deviceId/alert-settings",
+  requireAuth,
+  requireCsrf,
+  requireRole("admin", "technician"),
 
   async (req, res) => {
 
@@ -2055,17 +2047,23 @@ app.put(
       );
 
       if (settingChanges.length > 0) {
-        try {
-          const events = await recordPM2120AlertSettingChanges(
-            deviceId,
-            settingChanges,
-            getCurrentWIBTimestamp(),
-          );
-          for (const event of events) {
-            io.emit("pm2120:alert:changed", event);
-          }
-        } catch (error) {
-          console.error("[PM2120 ALERT] Failed to record setting changes:", error);
+        const actor = res.locals.authUser as {
+          username: string;
+          displayName: string;
+        };
+        const changedBy = actor.displayName?.trim()
+          ? `${actor.displayName.trim()} (@${actor.username})`
+          : actor.username;
+
+        // Use the authenticated session identity; never trust a client-supplied name.
+        const events = await recordPM2120AlertSettingChanges(
+          deviceId,
+          settingChanges,
+          getCurrentWIBTimestamp(),
+          changedBy,
+        );
+        for (const event of events) {
+          io.emit("pm2120:alert:changed", event);
         }
       }
 
@@ -2732,18 +2730,18 @@ app.get("/api/power/:deviceId", (req, res) => {
   res.json(data);
 });
 
-httpServer.listen(env.port, "0.0.0.0", () => {
-  console.log(
-    `[HTTP] Backend running on http://0.0.0.0:${env.port}`
-  );
+async function startServer() {
+  await ensureAuthSchema();
+  httpServer.listen(env.port, "0.0.0.0", () => {
+    console.log(`[HTTP] Backend running on http://0.0.0.0:${env.port}`);
+    console.log(`[HTTP] Local access: http://localhost:${env.port}`);
+    console.log(`[HTTP] Network access: ${env.deviceManagementBaseUrl}`);
+  });
+}
 
-  console.log(
-    `[HTTP] Local access: http://localhost:${env.port}`
-  );
-
-  console.log(
-    `[HTTP] Network access: ${env.deviceManagementBaseUrl}`
-  );
+void startServer().catch((error) => {
+  console.error("[SYSTEM] Failed to initialize authentication schema:", error);
+  process.exit(1);
 });
 
 function shutdown() {

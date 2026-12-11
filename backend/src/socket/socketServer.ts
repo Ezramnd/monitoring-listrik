@@ -3,6 +3,8 @@ import type { Server as HTTPServer } from "node:http";
 import { Server } from "socket.io";
 
 import { env } from "../config/env.js";
+import { getUserForSession } from "../services/authService.js";
+import { readCookie } from "../middleware/authMiddleware.js";
 
 import {
   getAllMotorData,
@@ -39,6 +41,7 @@ export function createSocketServer(httpServer: HTTPServer) {
     cors: {
       origin: env.frontendUrl,
       methods: ["GET", "POST"],
+      credentials: true,
     },
   });
 
@@ -46,6 +49,31 @@ export function createSocketServer(httpServer: HTTPServer) {
     console.log(
       `[Socket.IO] Client connected: ${socket.id}`
     );
+
+    async function hasStaffSession(): Promise<boolean> {
+      const sessionToken = readCookie(
+        socket.handshake.headers.cookie,
+        env.authSessionCookieName,
+      );
+      if (!sessionToken) return false;
+      const user = await getUserForSession(sessionToken);
+      return Boolean(user && (user.role === "admin" || user.role === "technician"));
+    }
+
+    function clearRemoteSerialRooms() {
+      const timer = socket.data.remoteSerialExpiryTimer as ReturnType<typeof setTimeout> | undefined;
+      if (timer) clearTimeout(timer);
+      for (const room of [...socket.rooms]) {
+        if (room === "remote-serial:authenticated" || room.startsWith("remote-serial:device:")) {
+          socket.leave(room);
+        }
+      }
+      const sessionCheckTimer = socket.data.remoteSerialSessionCheckTimer as ReturnType<typeof setInterval> | undefined;
+      if (sessionCheckTimer) clearInterval(sessionCheckTimer);
+      socket.data.remoteSerialToken = null;
+      socket.data.remoteSerialExpiryTimer = null;
+      socket.data.remoteSerialSessionCheckTimer = null;
+    }
 
     socket.emit(
       "motor:initial",
@@ -72,7 +100,22 @@ export function createSocketServer(httpServer: HTTPServer) {
 
     socket.on(
       "remote-serial:authenticate",
-      (token: unknown) => {
+      async (token: unknown) => {
+
+        let staffSessionValid = false;
+        try {
+          staffSessionValid = await hasStaffSession();
+        } catch {
+          staffSessionValid = false;
+        }
+
+        if (!staffSessionValid) {
+          socket.emit("remote-serial:error", {
+            message: "Sesi admin/technician diperlukan untuk membuka Diagnostics.",
+          });
+          clearRemoteSerialRooms();
+          return;
+        }
 
         const expiry =
           getRemoteSerialTokenExpiry(token);
@@ -82,6 +125,7 @@ export function createSocketServer(httpServer: HTTPServer) {
           expiry === null
         ) {
 
+          clearRemoteSerialRooms();
           socket.emit(
             "remote-serial:error",
             {
@@ -110,30 +154,23 @@ export function createSocketServer(httpServer: HTTPServer) {
 
         // Lepaskan akses ketika token kedaluwarsa.
         const expiryTimer = setTimeout(() => {
-
-          for (const room of [...socket.rooms]) {
-
-            if (
-              room === "remote-serial:authenticated" ||
-              room.startsWith("remote-serial:device:")
-            ) {
-
-              socket.leave(room);
-
-            }
-
-          }
-
-          socket.data.remoteSerialToken = null;
-
-          socket.emit(
-            "remote-serial:expired"
-          );
-
+          clearRemoteSerialRooms();
+          socket.emit("remote-serial:expired");
         }, Math.max(0, expiry - Date.now()));
 
         socket.data.remoteSerialExpiryTimer =
           expiryTimer;
+
+        const oldSessionCheckTimer = socket.data.remoteSerialSessionCheckTimer as ReturnType<typeof setInterval> | undefined;
+        if (oldSessionCheckTimer) clearInterval(oldSessionCheckTimer);
+        socket.data.remoteSerialSessionCheckTimer = setInterval(async () => {
+          let valid = false;
+          try { valid = await hasStaffSession(); } catch { valid = false; }
+          if (!valid) {
+            clearRemoteSerialRooms();
+            socket.emit("remote-serial:expired");
+          }
+        }, 30_000);
 
         socket.emit(
           "remote-serial:authenticated",
@@ -152,14 +189,23 @@ export function createSocketServer(httpServer: HTTPServer) {
 
     socket.on(
       "remote-serial:subscribe",
-      (deviceId: unknown) => {
+      async (deviceId: unknown) => {
+
+        let staffSessionValid = false;
+        try {
+          staffSessionValid = await hasStaffSession();
+        } catch {
+          staffSessionValid = false;
+        }
 
         if (
+          !staffSessionValid ||
           !verifyRemoteSerialToken(
             socket.data.remoteSerialToken
           )
         ) {
 
+          clearRemoteSerialRooms();
           socket.emit(
             "remote-serial:error",
             {
@@ -232,44 +278,12 @@ export function createSocketServer(httpServer: HTTPServer) {
     socket.on(
       "remote-serial:logout",
       () => {
-
-        const timer =
-          socket.data.remoteSerialExpiryTimer as
-            | ReturnType<typeof setTimeout>
-            | undefined;
-
-        if (timer) {
-          clearTimeout(timer);
-        }
-
-        for (const room of [...socket.rooms]) {
-
-          if (
-            room === "remote-serial:authenticated" ||
-            room.startsWith("remote-serial:device:")
-          ) {
-
-            socket.leave(room);
-
-          }
-
-        }
-
-        socket.data.remoteSerialToken = null;
-
+        clearRemoteSerialRooms();
       }
     );
 
     socket.on("disconnect", () => {
-
-      const timer =
-        socket.data.remoteSerialExpiryTimer as
-          | ReturnType<typeof setTimeout>
-          | undefined;
-
-      if (timer) {
-        clearTimeout(timer);
-      }
+      clearRemoteSerialRooms();
 
       console.log(
         `[Socket.IO] Client disconnected: ${socket.id}`

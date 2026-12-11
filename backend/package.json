@@ -8,7 +8,8 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "node --import tsx --test src/services/*.test.ts",
-    "telegram:test": "tsx src/scripts/testTelegram.ts"
+    "telegram:test": "tsx src/scripts/testTelegram.ts",
+    "auth:bootstrap-admin": "tsx src/scripts/bootstrapAdmin.ts"
   },
   "keywords": [],
   "author": "",

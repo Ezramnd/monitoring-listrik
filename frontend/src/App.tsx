@@ -5,64 +5,61 @@ import {
   Routes,
 } from "react-router-dom";
 
+import { AuthProvider } from "@/context/AuthContext";
+import { RequireRole } from "@/components/auth/RequireRole";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 
 import Dashboard from "@/pages/Dashboard";
-// import ThreePhasePage from "@/pages/ThreePhasePage";
-// import SinglePhasePage from "@/pages/SinglePhasePage";
 import PM2120Page from "@/pages/PM2120Page";
-
 import RemoteSerialPage from "@/pages/RemoteSerialPage";
 import DeviceManagementPage from "@/pages/DeviceManagementPage";
 import AlertsPage from "@/pages/AlertsPage";
+import LoginPage from "@/pages/LoginPage";
+import AdminUsersPage from "@/pages/AdminUsersPage";
 
 function App() {
   return (
-    <BrowserRouter>
-      <DashboardLayout>
+    <AuthProvider>
+      <BrowserRouter>
         <Routes>
-          <Route
-            path="/"
-            element={<Navigate to="/dashboard" replace />}
-          />
+          <Route path="/login" element={<LoginPage />} />
 
-          <Route
-            path="/dashboard"
-            element={<Dashboard />}
-          />
+          <Route element={<DashboardLayout />}>
+            <Route index element={<Navigate to="/dashboard" replace />} />
+            <Route path="dashboard" element={<Dashboard />} />
+            <Route path="monitoring/pm2120" element={<PM2120Page />} />
+            <Route path="alerts" element={<AlertsPage />} />
 
-          {/* <Route
-            path="/monitoring/1-phase"
-            element={<SinglePhasePage />}
-          />
+            <Route
+              path="remote-serial"
+              element={(
+                <RequireRole roles={["admin", "technician"]}>
+                  <RemoteSerialPage />
+                </RequireRole>
+              )}
+            />
+            <Route
+              path="device-management"
+              element={(
+                <RequireRole roles={["admin", "technician"]}>
+                  <DeviceManagementPage />
+                </RequireRole>
+              )}
+            />
+            <Route
+              path="admin/users"
+              element={(
+                <RequireRole roles={["admin"]}>
+                  <AdminUsersPage />
+                </RequireRole>
+              )}
+            />
 
-          <Route
-            path="/monitoring/3-phase"
-            element={<ThreePhasePage />}
-          /> */}
-          <Route
-            path="/monitoring/pm2120"
-            element={<PM2120Page />}
-          />
-          <Route
-            path="/remote-serial"
-            element={<RemoteSerialPage />}
-          />
-          <Route
-            path="/device-management"
-            element={<DeviceManagementPage />}
-          />
-          <Route
-            path="/alerts"
-            element={<AlertsPage />}
-          />
-          <Route
-            path="*"
-            element={<Navigate to="/dashboard" replace />}
-          />
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Route>
         </Routes>
-      </DashboardLayout>
-    </BrowserRouter>
+      </BrowserRouter>
+    </AuthProvider>
   );
 }
 

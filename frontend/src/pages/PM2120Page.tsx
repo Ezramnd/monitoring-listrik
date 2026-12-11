@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
+import { useAuth } from "@/context/AuthContext";
+import { apiFetch } from "@/lib/api";
 
 import {
   Card,
@@ -513,6 +515,7 @@ function SectionSettingInput({
   step,
 
   onChange,
+  disabled = false,
 
 }: {
 
@@ -525,6 +528,7 @@ function SectionSettingInput({
   step: string;
 
   onChange: (value: string) => void;
+  disabled?: boolean;
 
 }) {
 
@@ -549,12 +553,12 @@ function SectionSettingInput({
         step={step}
 
         value={value}
-
+        disabled={disabled}
         onChange={(event) =>
           onChange(event.target.value)
         }
 
-        className="h-9 w-28 rounded-md border border-input bg-background px-2 text-sm tabular-nums outline-none focus:ring-2 focus:ring-ring"
+        className="h-9 w-28 rounded-md border border-input bg-background px-2 text-sm tabular-nums outline-none focus:ring-2 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
 
       />
 
@@ -670,6 +674,9 @@ function MetricSection({
 // ==========================================
 
 export default function PM2120Page() {
+
+  const { user } = useAuth();
+  const canEditSettings = user?.role === "admin" || user?.role === "technician";
 
   const {
     data,
@@ -891,6 +898,11 @@ useEffect(() => {
 
 async function handleSaveAlertSettings() {
 
+  if (!canEditSettings) {
+    setSettingsError("Login sebagai admin atau technician diperlukan untuk mengubah pengaturan.");
+    return;
+  }
+
   setSettingsError(null);
 
   setSettingsMessage(null);
@@ -902,7 +914,7 @@ async function handleSaveAlertSettings() {
 
   if (
 
-    Object.values(alertSettings).some(
+    Object.values(alertSettings as PM2120AlertSettingsForm).some(
       value => value.trim() === ""
     )
 
@@ -1058,7 +1070,7 @@ async function handleSaveAlertSettings() {
 
   try {
 
-    const response = await fetch(
+    const response = await apiFetch(
 
       `${API_URL}/api/pm2120/${encodeURIComponent(DEVICE_ID)}/alert-settings`,
 
@@ -2201,30 +2213,23 @@ async function handleExportXlsx() {
 
           </Badge>
 
-          <button
-
-            type="button"
-
-            onClick={handleSaveAlertSettings}
-
-            disabled={
-              settingsLoading ||
-              settingsSaving
-            }
-
-            className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-
-          >
-
-            <Save className="size-4" />
-
-            {settingsLoading
-              ? "Memuat Pengaturan..."
-              : settingsSaving
-                ? "Menyimpan..."
-                : "Simpan Pengaturan"}
-
-          </button>
+          {canEditSettings ? (
+            <button
+              type="button"
+              onClick={handleSaveAlertSettings}
+              disabled={settingsLoading || settingsSaving}
+              className="inline-flex items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            >
+              <Save className="size-4" />
+              {settingsLoading
+                ? "Memuat Pengaturan..."
+                : settingsSaving
+                  ? "Menyimpan..."
+                  : "Simpan Pengaturan"}
+            </button>
+          ) : (
+            <Badge variant="outline" className="px-3 py-2">Mode hanya baca · Login untuk mengubah batas</Badge>
+          )}
 
         </div>
 
@@ -2244,6 +2249,12 @@ async function handleExportXlsx() {
           {settingsMessage}
         </div>
 
+      )}
+
+      {!canEditSettings && (
+        <div className="rounded-md border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+          Pengunjung dapat melihat seluruh parameter dan batas yang berlaku. Untuk mengubah nilai minimum, maksimum, atau tarif, login menggunakan akun admin atau technician.
+        </div>
       )}
 
       {/* ================================== */}
@@ -2327,6 +2338,7 @@ async function handleExportXlsx() {
 
                 value={alertSettings.voltageMin}
 
+                disabled={!canEditSettings}
                 onChange={(value) =>
                   setAlertSettings(previous => ({
                     ...previous,
@@ -2346,6 +2358,7 @@ async function handleExportXlsx() {
 
                 value={alertSettings.voltageMax}
 
+                disabled={!canEditSettings}
                 onChange={(value) =>
                   setAlertSettings(previous => ({
                     ...previous,
@@ -2365,6 +2378,7 @@ async function handleExportXlsx() {
 
                 value={alertSettings.voltageLLMin}
 
+                disabled={!canEditSettings}
                 onChange={(value) =>
                   setAlertSettings(previous => ({
                     ...previous,
@@ -2384,6 +2398,7 @@ async function handleExportXlsx() {
 
                 value={alertSettings.voltageLLMax}
 
+                disabled={!canEditSettings}
                 onChange={(value) =>
                   setAlertSettings(previous => ({
                     ...previous,
@@ -2467,6 +2482,7 @@ async function handleExportXlsx() {
 
                 value={alertSettings.currentMin}
 
+                disabled={!canEditSettings}
                 onChange={(value) =>
                   setAlertSettings(previous => ({
                     ...previous,
@@ -2486,6 +2502,7 @@ async function handleExportXlsx() {
 
                 value={alertSettings.currentMax}
 
+                disabled={!canEditSettings}
                 onChange={(value) =>
                   setAlertSettings(previous => ({
                     ...previous,
@@ -2593,6 +2610,7 @@ async function handleExportXlsx() {
 
               value={alertSettings.energyTariffPerKwh}
 
+                disabled={!canEditSettings}
               onChange={(value) =>
                 setAlertSettings(previous => ({
                   ...previous,
@@ -2671,6 +2689,7 @@ async function handleExportXlsx() {
 
               value={alertSettings.truePowerFactorMin}
 
+                disabled={!canEditSettings}
               onChange={(value) =>
                 setAlertSettings(previous => ({
                   ...previous,

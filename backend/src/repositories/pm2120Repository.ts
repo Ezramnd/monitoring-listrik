@@ -1732,6 +1732,7 @@ export interface PM2120AlertEvent {
   lastSeenAt: string;
   acknowledgedAt: string | null;
   acknowledgedBy: string | null;
+  changedBy: string | null;
   resolvedAt: string | null;
   durationSeconds: number;
 }
@@ -1756,6 +1757,7 @@ interface PM2120AlertEventRow extends RowDataPacket {
   last_seen_at: string;
   acknowledged_at: string | null;
   acknowledged_by: string | null;
+  changed_by: string | null;
   resolved_at: string | null;
   duration_seconds: number | string;
 }
@@ -1785,6 +1787,7 @@ export async function ensurePM2120AlertEventsTable(): Promise<void> {
         last_seen_at DATETIME(3) NOT NULL,
         acknowledged_at DATETIME(3) DEFAULT NULL,
         acknowledged_by VARCHAR(100) DEFAULT NULL,
+        changed_by VARCHAR(120) DEFAULT NULL,
         resolved_at DATETIME(3) DEFAULT NULL,
         created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
         updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3)
@@ -1795,7 +1798,17 @@ export async function ensurePM2120AlertEventsTable(): Promise<void> {
         KEY idx_pm2120_alert_type (event_type, status),
         KEY idx_pm2120_alert_key (device_id, alert_key, status)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-    `).then(() => undefined).catch((error: unknown) => {
+    `).then(async () => {
+      // Upgrade existing installations without dropping historical alert records.
+      const [columns] = await pool.query<RowDataPacket[]>(
+        "SHOW COLUMNS FROM pm2120_alert_events LIKE 'changed_by'"
+      );
+      if (columns.length === 0) {
+        await pool.execute(
+          "ALTER TABLE pm2120_alert_events ADD COLUMN changed_by VARCHAR(120) DEFAULT NULL AFTER acknowledged_by"
+        );
+      }
+    }).catch((error: unknown) => {
       alertEventsTablePromise = null;
       throw error;
     });
@@ -1838,6 +1851,7 @@ function mapPM2120AlertEvent(row: PM2120AlertEventRow): PM2120AlertEvent {
     lastSeenAt: toWibIso(row.last_seen_at) ?? "",
     acknowledgedAt: toWibIso(row.acknowledged_at),
     acknowledgedBy: row.acknowledged_by,
+    changedBy: row.changed_by,
     resolvedAt: toWibIso(row.resolved_at),
     durationSeconds: Math.max(0, Number(row.duration_seconds ?? 0)),
   };
@@ -1898,7 +1912,7 @@ export async function recordPM2120AlertTransition(
         parameter_label, phase_label, condition_type, actual_value,
         threshold_value, previous_value, new_value, unit, message,
         status, started_at, last_seen_at, acknowledged_at,
-        acknowledged_by, resolved_at,
+        acknowledged_by, changed_by, resolved_at,
         CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
       FROM pm2120_alert_events
       WHERE device_id = ?
@@ -1991,7 +2005,7 @@ export async function recordPM2120AlertTransition(
         parameter_label, phase_label, condition_type, actual_value,
         threshold_value, previous_value, new_value, unit, message,
         status, started_at, last_seen_at, acknowledged_at,
-        acknowledged_by, resolved_at,
+        acknowledged_by, changed_by, resolved_at,
         CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
       FROM pm2120_alert_events
       WHERE id = ?
@@ -2021,7 +2035,8 @@ export interface PM2120AlertSettingChangeInput {
 export async function recordPM2120AlertSettingChanges(
   deviceId: string,
   changes: PM2120AlertSettingChangeInput[],
-  timestamp: string
+  timestamp: string,
+  changedBy: string
 ): Promise<PM2120AlertEvent[]> {
   if (changes.length === 0) return [];
   await ensurePM2120AlertEventsTable();
@@ -2043,9 +2058,9 @@ export async function recordPM2120AlertSettingChanges(
         INSERT INTO pm2120_alert_events (
           device_id, event_type, parameter_key, parameter_label,
           condition_type, previous_value, new_value, unit, message,
-          status, started_at, last_seen_at
+          changed_by, status, started_at, last_seen_at
         )
-        VALUES (?, 'SETTING_CHANGE', ?, ?, 'CHANGED', ?, ?, ?, ?, 'INFO', ?, ?)
+        VALUES (?, 'SETTING_CHANGE', ?, ?, 'CHANGED', ?, ?, ?, ?, ?, 'INFO', ?, ?)
         `,
         [
           deviceId,
@@ -2055,6 +2070,7 @@ export async function recordPM2120AlertSettingChanges(
           change.newValue,
           change.unit,
           message,
+          changedBy.slice(0, 120),
           sqlTimestamp,
           sqlTimestamp,
         ]
@@ -2070,7 +2086,7 @@ export async function recordPM2120AlertSettingChanges(
         parameter_label, phase_label, condition_type, actual_value,
         threshold_value, previous_value, new_value, unit, message,
         status, started_at, last_seen_at, acknowledged_at,
-        acknowledged_by, resolved_at,
+        acknowledged_by, changed_by, resolved_at,
         0 AS duration_seconds
       FROM pm2120_alert_events
       WHERE id IN (${placeholders})
@@ -2153,7 +2169,7 @@ export async function getPM2120AlertEvents(
       parameter_label, phase_label, condition_type, actual_value,
       threshold_value, previous_value, new_value, unit, message,
       status, started_at, last_seen_at, acknowledged_at,
-      acknowledged_by, resolved_at,
+      acknowledged_by, changed_by, resolved_at,
       CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
     FROM pm2120_alert_events
     WHERE ${whereSql}
@@ -2222,12 +2238,13 @@ export async function acknowledgePM2120AlertEvent(
   const [result] = await pool.execute<ResultSetHeader>(
     `
     UPDATE pm2120_alert_events
-    SET status = 'ACKNOWLEDGED',
+    SET status = CASE WHEN status = 'ACTIVE' THEN 'ACKNOWLEDGED' ELSE status END,
         acknowledged_at = NOW(3),
         acknowledged_by = ?
     WHERE id = ?
       AND event_type = 'ALARM'
-      AND status = 'ACTIVE'
+      AND status IN ('ACTIVE', 'RESOLVED')
+      AND acknowledged_by IS NULL
     `,
     [acknowledgedBy.slice(0, 100), eventId]
   );
@@ -2241,7 +2258,7 @@ export async function acknowledgePM2120AlertEvent(
       parameter_label, phase_label, condition_type, actual_value,
       threshold_value, previous_value, new_value, unit, message,
       status, started_at, last_seen_at, acknowledged_at,
-      acknowledged_by, resolved_at,
+      acknowledged_by, changed_by, resolved_at,
       CASE WHEN event_type = 'SETTING_CHANGE' THEN 0 ELSE TIMESTAMPDIFF(SECOND, started_at, COALESCE(resolved_at, NOW(3))) END AS duration_seconds
     FROM pm2120_alert_events
     WHERE id = ?

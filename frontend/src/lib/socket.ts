@@ -5,6 +5,7 @@ export const API_URL =
 
 export const socket = io(API_URL, {
   autoConnect: true,
+  withCredentials: true,
   transports: ["websocket", "polling"],
   reconnection: true,
   reconnectionAttempts: Infinity,

@@ -34,6 +34,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { socket } from "@/lib/socket";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 
 const API_URL =
   import.meta.env.VITE_API_URL ?? "http://localhost:3000";
@@ -63,6 +65,7 @@ interface AlertEvent {
   lastSeenAt: string;
   acknowledgedAt: string | null;
   acknowledgedBy: string | null;
+  changedBy: string | null;
   resolvedAt: string | null;
   durationSeconds: number;
 }
@@ -224,6 +227,8 @@ function SummaryCard({
 }
 
 export default function AlertsPage() {
+  const { user } = useAuth();
+  const canAcknowledge = user?.role === "admin" || user?.role === "technician";
   const [events, setEvents] = useState<AlertEvent[]>([]);
   const [summary, setSummary] = useState<AlertSummary>(EMPTY_SUMMARY);
   const [devices, setDevices] = useState<string[]>([]);
@@ -375,12 +380,11 @@ export default function AlertsPage() {
     setAcknowledgingId(eventId);
     setNotice("");
     try {
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_URL}/api/pm2120/alerts/${eventId}/acknowledge`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ acknowledgedBy: "Operator" }),
         },
       );
 
@@ -389,7 +393,7 @@ export default function AlertsPage() {
         throw new Error(payload?.message ?? "Gagal mengakui alert");
       }
 
-      setNotice("Alert berhasil ditandai sebagai diketahui.");
+      setNotice("Alert berhasil diakui.");
       setSelectedEvent(null);
       setRefreshToken((current) => current + 1);
     } catch (ackError) {
@@ -698,7 +702,10 @@ export default function AlertsPage() {
                         >
                           Detail
                         </Button>
-                        {event.status === "ACTIVE" && event.eventType === "ALARM" && (
+                        {canAcknowledge &&
+                          event.eventType === "ALARM" &&
+                          !event.acknowledgedBy &&
+                          (event.status === "ACTIVE" || event.status === "RESOLVED") && (
                           <Button
                             size="sm"
                             variant="outline"
@@ -787,21 +794,38 @@ export default function AlertsPage() {
               <p className="mt-1 text-sm">{selectedEvent.message}</p>
             </div>
             <div>
-              <p className="text-xs text-muted-foreground">Waktu status terakhir berubah</p>
+              <p className="text-xs text-muted-foreground">
+                {selectedEvent.eventType === "SETTING_CHANGE" ? "Waktu perubahan" : "Waktu status terakhir berubah"}
+              </p>
               <p className="mt-1 text-sm tabular-nums">{formatDateTime(selectedEvent.lastSeenAt)}</p>
             </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Diakui oleh</p>
-              <p className="mt-1 text-sm">{selectedEvent.acknowledgedBy ?? "—"}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Waktu diakui</p>
-              <p className="mt-1 text-sm tabular-nums">{formatDateTime(selectedEvent.acknowledgedAt)}</p>
-            </div>
-            <div>
-              <p className="text-xs text-muted-foreground">Waktu pulih</p>
-              <p className="mt-1 text-sm tabular-nums">{formatDateTime(selectedEvent.resolvedAt)}</p>
-            </div>
+            {selectedEvent.eventType === "SETTING_CHANGE" ? (
+              <>
+                <div>
+                  <p className="text-xs text-muted-foreground">Diubah oleh</p>
+                  <p className="mt-1 text-sm font-medium">
+                    {selectedEvent.changedBy ?? "Tidak tercatat (data sebelum audit pengguna)"}
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
+                <div>
+                  <p className="text-xs text-muted-foreground">Diakui oleh</p>
+                  <p className="mt-1 text-sm font-medium">
+                    {selectedEvent.acknowledgedBy ?? "Belum diakui"}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Waktu diakui</p>
+                  <p className="mt-1 text-sm tabular-nums">{formatDateTime(selectedEvent.acknowledgedAt)}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">Waktu pulih</p>
+                  <p className="mt-1 text-sm tabular-nums">{formatDateTime(selectedEvent.resolvedAt)}</p>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
       )}

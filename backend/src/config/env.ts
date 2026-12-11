@@ -14,7 +14,23 @@ function optionalNumber(
     : undefined;
 }
 
+const authCookieSameSite = (
+  process.env.AUTH_COOKIE_SAME_SITE ?? "lax"
+).toLowerCase();
+const parsedAuthSessionHours = Number(process.env.AUTH_SESSION_HOURS ?? 8);
+
 export const env = {
+  authSessionCookieName: process.env.AUTH_SESSION_COOKIE_NAME ?? "ipsrs_session",
+  authCsrfCookieName: process.env.AUTH_CSRF_COOKIE_NAME ?? "ipsrs_csrf",
+  authSessionHours: Number.isFinite(parsedAuthSessionHours)
+    ? Math.floor(Math.min(24, Math.max(1, parsedAuthSessionHours)))
+    : 8,
+  authCookieSameSite: (["lax", "strict", "none"].includes(authCookieSameSite)
+    ? authCookieSameSite
+    : "lax") as "lax" | "strict" | "none",
+  authCookieSecure:
+    process.env.AUTH_COOKIE_SECURE === "true" || process.env.NODE_ENV === "production",
+
   port: Number(process.env.PORT ?? 3000),
 
   frontendUrl:
@@ -83,16 +99,13 @@ export const env = {
   // DEVICE MANAGEMENT (LAN OTA)
   // ==========================================
 
-  deviceManagementAdminKey:
-    process.env.DEVICE_MANAGEMENT_ADMIN_KEY ?? "",
-
   deviceManagementDeviceToken:
     process.env.DEVICE_MANAGEMENT_DEVICE_TOKEN ?? "",
 
   deviceManagementBaseUrl:
     (
       process.env.DEVICE_MANAGEMENT_BASE_URL ??
-      "http://10.82.2.38:3000"
+      "http://10.82.1.129:3000"
     ).replace(/\/+$/, ""),
 };
 

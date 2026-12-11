@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 
 import { API_URL } from "@/lib/socket";
+import { apiFetch } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 
 import {
   Card,
@@ -127,9 +129,9 @@ function DeviceManagementPage() {
   // AUTHENTICATION
   // =====================================================
 
-  const [adminKeyInput, setAdminKeyInput] = useState("");
-
-  const [activeAdminKey, setActiveAdminKey] = useState("");
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const [connected, setConnected] = useState(false);
 
   const [deviceId, setDeviceId] = useState(
     DEVICE_ID_DEFAULT
@@ -177,24 +179,11 @@ function DeviceManagementPage() {
 
   const [notice, setNotice] = useState("");
 
-  const connected = Boolean(activeAdminKey);
-
   // =====================================================
-  // CHECK ADMIN AUTHENTICATION
+  // CHECK LOGIN SESSION AND LOAD DEVICE STATUS
   // =====================================================
 
   async function handleConnect() {
-
-    const key = adminKeyInput.trim();
-
-    if (!key) {
-
-      setConnectionError(
-        "Masukkan Device Management Admin Key."
-      );
-
-      return;
-    }
 
     if (!deviceId.trim()) {
 
@@ -211,15 +200,9 @@ function DeviceManagementPage() {
 
     try {
 
-      const response = await fetch(
+      const response = await apiFetch(
         `${API_BASE}/api/device-management/${encodeURIComponent(deviceId.trim())}/status`,
-        {
-          method: "GET",
-
-          headers: {
-            "X-Device-Management-Key": key,
-          },
-        }
+        { method: "GET" },
       );
 
       if (!response.ok) {
@@ -233,7 +216,7 @@ function DeviceManagementPage() {
       const data =
         await response.json() as StatusResponse;
 
-      setActiveAdminKey(key);
+      setConnected(true);
 
       setJob(data.status ?? null);
 
@@ -242,12 +225,12 @@ function DeviceManagementPage() {
       setConnectionError("");
 
       setNotice(
-        "Autentikasi administrator berhasil. Backend dapat diakses."
+        `Sesi ${user?.role === "admin" ? "administrator" : "technician"} terverifikasi. Status perangkat berhasil dimuat.`
       );
 
     } catch (error) {
 
-      setActiveAdminKey("");
+      setConnected(false);
 
       setConnectionError(
         error instanceof Error
@@ -269,7 +252,7 @@ function DeviceManagementPage() {
 
   useEffect(() => {
 
-    if (!activeAdminKey || !deviceId.trim()) {
+    if (!connected || !deviceId.trim()) {
       return;
     }
 
@@ -279,13 +262,9 @@ function DeviceManagementPage() {
 
       try {
 
-        const response = await fetch(
+        const response = await apiFetch(
           `${API_BASE}/api/device-management/${encodeURIComponent(deviceId.trim())}/status`,
-          {
-            headers: {
-              "X-Device-Management-Key": activeAdminKey,
-            },
-          }
+          { method: "GET" },
         );
 
         if (!response.ok) {
@@ -341,7 +320,7 @@ function DeviceManagementPage() {
 
     };
 
-  }, [activeAdminKey, deviceId]);
+  }, [connected, deviceId]);
 
   // =====================================================
   // UPLOAD ARTIFACT AND CREATE JOB
@@ -354,10 +333,10 @@ function DeviceManagementPage() {
     overwriteFile: boolean
   ) {
 
-    if (!activeAdminKey) {
+    if (!isAdmin || !connected) {
 
       setOperationError(
-        "Hubungkan administrator terlebih dahulu."
+        "Hanya admin yang dapat menjalankan firmware OTA dan mengirim file ke perangkat."
       );
 
       return;
@@ -376,15 +355,13 @@ function DeviceManagementPage() {
       // STEP 1: UPLOAD FILE TO BACKEND
       // -----------------------------------------------
 
-      const uploadResponse = await fetch(
+      const uploadResponse = await apiFetch(
         `${API_BASE}/api/device-management/${encodeURIComponent(deviceId.trim())}/artifacts?kind=${kind}`,
         {
 
           method: "POST",
 
           headers: {
-
-            "X-Device-Management-Key": activeAdminKey,
 
             "X-File-Name": encodeURIComponent(file.name),
 
@@ -416,15 +393,13 @@ function DeviceManagementPage() {
       // STEP 2: CREATE DEVICE JOB
       // -----------------------------------------------
 
-      const jobResponse = await fetch(
+      const jobResponse = await apiFetch(
         `${API_BASE}/api/device-management/${encodeURIComponent(deviceId.trim())}/jobs`,
         {
 
           method: "POST",
 
           headers: {
-
-            "X-Device-Management-Key": activeAdminKey,
 
             "Content-Type": "application/json",
 
@@ -704,51 +679,23 @@ function DeviceManagementPage() {
         <CardContent className="space-y-4">
 
           <div className="grid gap-4 md:grid-cols-2">
-
             <div className="space-y-2">
-
-              <label className="text-sm font-medium">
-                Device ID
-              </label>
-
+              <label className="text-sm font-medium">Device ID</label>
               <Input
                 value={deviceId}
                 onChange={(event) => {
-
                   setDeviceId(event.target.value);
-
-                  setActiveAdminKey("");
-
+                  setConnected(false);
                   setJob(null);
-
                 }}
                 placeholder="PM2120-001"
               />
-
             </div>
-
-            <div className="space-y-2">
-
-              <label className="text-sm font-medium">
-                Device Management Admin Key
-              </label>
-
-              <Input
-                type="password"
-                autoComplete="off"
-                value={adminKeyInput}
-                onChange={(event) => {
-
-                  setAdminKeyInput(event.target.value);
-
-                  setActiveAdminKey("");
-
-                }}
-                placeholder="Masukkan admin key"
-              />
-
+            <div className="flex items-end">
+              <div className="rounded-md border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+                Login aktif: <strong className="text-foreground">{user?.displayName}</strong> · Role: <strong className="text-foreground">{user?.role}</strong>
+              </div>
             </div>
-
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -764,7 +711,7 @@ function DeviceManagementPage() {
                 <KeyRound className="size-4" />
               )}
 
-              Hubungkan Backend
+              Muat Status Perangkat
 
             </Button>
 
@@ -772,7 +719,7 @@ function DeviceManagementPage() {
 
               <Badge className="bg-green-600 text-white">
                 <CheckCircle2 className="size-3" />
-                Administrator Terautentikasi
+                Akun Terautentikasi
               </Badge>
 
             )}
@@ -800,7 +747,7 @@ function DeviceManagementPage() {
           )}
 
           <p className="text-xs text-muted-foreground">
-            Admin key hanya disimpan sementara di memori halaman dan tidak dimasukkan ke localStorage.
+            Status perangkat menggunakan sesi login. Hanya admin yang dapat menjalankan OTA dan mengirim file; technician dapat melihat status pekerjaan.
           </p>
 
         </CardContent>
@@ -808,9 +755,9 @@ function DeviceManagementPage() {
       </Card>
 
 
-      {/* FIRMWARE OTA */}
+      {/* FIRMWARE OTA - ADMIN ONLY */}
 
-      <Card>
+      {isAdmin && <Card>
 
         <CardHeader>
 
@@ -903,12 +850,12 @@ function DeviceManagementPage() {
 
         </CardContent>
 
-      </Card>
+      </Card>}
 
 
-      {/* WIRELESS FILE UPLOAD */}
+      {/* WIRELESS FILE UPLOAD - ADMIN ONLY */}
 
-      <Card>
+      {isAdmin && <Card>
 
         <CardHeader>
 
@@ -1009,8 +956,15 @@ function DeviceManagementPage() {
 
         </CardContent>
 
-      </Card>
+      </Card>}
 
+      {!isAdmin && (
+        <Card>
+          <CardContent className="py-5 text-sm text-muted-foreground">
+            Mode technician: halaman ini hanya menampilkan status pekerjaan perangkat. Pengunggahan firmware OTA dan file MicroSD hanya tersedia untuk admin.
+          </CardContent>
+        </Card>
+      )}
 
       {/* OPERATION FEEDBACK */}
 
